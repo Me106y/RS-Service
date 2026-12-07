@@ -33,18 +33,95 @@ from .report import find_run_dir, list_reports, report_root, write_report
 
 router = APIRouter(prefix="/api/v1", tags=["plans"])
 
+# 六个任务对外统一编号 task1..task6；引擎内部仍用 revisit/task1..task5 的历史实现。
+# ``operation`` 是对外键，``engine_operation`` 是 PlanSpec.operation。
 TASKS: tuple[dict[str, Any], ...] = (
     {
-        "operation": "revisit",
+        "operation": "task1",
+        "engine_operation": "revisit",
         "supports_auto_expand": False,
         "label": "区域重访",
         "required": ["revisit_hours"],
-        "advanced": [],
+        "advanced": ["window_hours"],
+        "defaults": {"revisit_hours": 48},
         "description": "给定区域与重访时间 T（48–168h，默认 48），求最少卫星；窗口自动取 min(3T, 336h)，面积目标固定 100%。",
+    },
+    {
+        "operation": "task2",
+        "engine_operation": "task1",
+        "supports_auto_expand": True,
+        "label": "最少星达到覆盖率",
+        "required": [],
+        "advanced": ["area_target_pct", "fallback_area_target_pct", "hours", "auto_expand"],
+        "defaults": {
+            "area_target_pct": 90,
+            "fallback_area_target_pct": 90,
+            "hours": 72,
+            "auto_expand": False,
+        },
+        "description": "给定面积覆盖目标（默认 90%），求最少需要几颗星；按“至少成像一次”判定，可自动扩窗。",
+    },
+    {
+        "operation": "task3",
+        "engine_operation": "task2",
+        "supports_auto_expand": False,
+        "label": "最少星达到重访",
+        "required": ["mrt_target_minutes"],
+        "advanced": ["hours"],
+        "defaults": {"mrt_target_minutes": 2880, "hours": 72},
+        "description": "给定最长重访上限（默认 48h），求最少需要几颗星。",
+    },
+    {
+        "operation": "task4",
+        "engine_operation": "task3",
+        "supports_auto_expand": False,
+        "label": "给定星数最大化覆盖面积",
+        "required": ["n_budget"],
+        "advanced": ["hours", "exact_budget"],
+        "defaults": {"n_budget": 3, "hours": 72},
+        "description": "星数固定，在时间窗内求至少覆盖一次的面积最大；不设时间覆盖率门槛。",
+    },
+    {
+        "operation": "task5",
+        "engine_operation": "task4",
+        "supports_auto_expand": False,
+        "label": "给定星数最小化面积分位 MRT",
+        "required": ["n_budget"],
+        "advanced": ["area_target_pct", "mrt_area_quantile_pct", "exact_budget", "hours"],
+        "defaults": {
+            "n_budget": 3,
+            "area_target_pct": 90,
+            "mrt_area_quantile_pct": 90,
+            "exact_budget": True,
+            "hours": 72,
+        },
+        "description": "星数固定，求面积加权的分位 MRT 最小。",
+    },
+    {
+        "operation": "task6",
+        "engine_operation": "task5",
+        "supports_auto_expand": False,
+        "label": "给定星数最小化 ART",
+        "required": ["n_budget"],
+        "advanced": ["hours"],
+        "defaults": {"n_budget": 3, "hours": 72},
+        "description": "星数固定，求面积加权平均重访时间最小。",
     },
 )
 
+ENGINE_OPERATIONS = {item["operation"]: item["engine_operation"] for item in TASKS}
+TASK_LABELS = {item["operation"]: item["label"] for item in TASKS}
+
 ADVANCED_FIELDS: tuple[dict[str, Any], ...] = (
+    {"name": "hours", "label": "时间窗 h", "type": "number", "default": 72},
+    {"name": "window_hours", "label": "窗口 h", "type": "number", "default": None},
+    {"name": "area_target_pct", "label": "面积目标 %", "type": "number", "default": 90},
+    {"name": "fallback_area_target_pct", "label": "面积回退 %", "type": "number", "default": 90},
+    {"name": "mrt_target_minutes", "label": "最长重访 min", "type": "number", "default": 2880},
+    {"name": "n_budget", "label": "星数预算", "type": "number", "default": 3},
+    {"name": "mrt_area_quantile_pct", "label": "面积分位 %", "type": "number", "default": 90},
+    {"name": "exact_budget", "label": "精确星数", "type": "boolean", "default": None},
+    {"name": "auto_expand", "label": "自动扩窗", "type": "boolean", "default": False},
     {"name": "grid_size_km", "label": "网格大小 km", "type": "number", "default": 5},
     {"name": "detection_step_s", "label": "检测步长 s", "type": "number", "default": 10},
 )
@@ -57,14 +134,22 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
 
 
 class PlanCreate(BaseModel):
-    """v2.0.0 唯一场景：区域重访。窗口、面积目标、指向都由服务端固定。"""
+    """六个任务的统一入参；由 ``operation`` 分派到引擎的历史实现。"""
 
-    operation: Literal["revisit"]
+    operation: Literal["task1", "task2", "task3", "task4", "task5", "task6"]
     aoi_code: str | None = None
     aoi_wkt: str | None = None
     start_utc: datetime | None = None
     revisit_hours: int = Field(default=48, ge=48, le=168)
-    window_hours: int | None = Field(default=None, ge=48, le=336)
+    window_hours: int | None = Field(default=None, ge=24, le=336)
+    hours: int = Field(default=72, ge=24, le=336)
+    area_target_pct: float | None = Field(default=None, gt=0, le=100)
+    fallback_area_target_pct: float | None = Field(default=None, gt=0, le=100)
+    auto_expand: bool = False
+    mrt_target_minutes: float | None = Field(default=None, gt=0)
+    n_budget: int | None = Field(default=None, ge=1, le=20)
+    mrt_area_quantile_pct: float = Field(default=90.0, gt=0, le=100)
+    exact_budget: bool | None = None
     sensor_types: list[Literal["optical"]] = Field(default=DEFAULT_SENSOR_TYPES, min_length=1)
     max_resolution_m: float = Field(default=10.0, gt=0, le=10.0)
     cloud_filter: bool = False
@@ -77,26 +162,22 @@ class PlanCreate(BaseModel):
         if bool(self.aoi_code) == bool(self.aoi_wkt):
             raise ValueError("aoi_code 与 aoi_wkt 必须二选一")
         if self.sensor_types != ["optical"]:
-            raise ValueError("revisit 目前只支持光学载荷")
+            raise ValueError("六个任务目前只支持光学载荷")
         return self
+
+    @property
+    def engine_operation(self) -> str:
+        return ENGINE_OPERATIONS[self.operation]
 
     def to_spec(self) -> PlanSpec:
         start = self.start_utc or datetime.now(UTC)
         if start.tzinfo is None:
             start = start.replace(tzinfo=UTC)
-        horizon = (
-            float(self.window_hours)
-            if self.window_hours is not None
-            else min(3.0 * float(self.revisit_hours), 336.0)
-        )
-        return PlanSpec(
-            operation="revisit",
+        engine = self.engine_operation
+        common = dict(
             aoi_code=self.aoi_code,
             aoi_wkt=self.aoi_wkt,
             start_utc=start,
-            horizon_h=horizon,
-            auto_expand=False,
-            window_user_set=self.window_hours is not None,
             sensor_types=tuple(self.sensor_types),
             max_resolution_m=self.max_resolution_m,
             pointing="nadir",
@@ -105,17 +186,60 @@ class PlanCreate(BaseModel):
             decision_step_s=60,
             selection_time_limit_s=30,
             greedy_time_limit_s=60,
-            temporal_coverage_target_pct=None,
-            mrt_target_minutes=float(self.revisit_hours) * 60.0,
-            n_budget=None,
-            area_target_pct=100.0,
-            fallback_area_target_pct=100.0,
-            allow_area_fallback=False,
-            exact_budget=None,
             max_windows=self.max_windows,
             max_weak_areas=self.max_weak_areas,
             cloud_filter=self.cloud_filter,
             cloud_threshold_pct=self.cloud_threshold_pct,
+        )
+        if engine == "revisit":
+            horizon = (
+                float(self.window_hours)
+                if self.window_hours is not None
+                else min(3.0 * float(self.revisit_hours), 336.0)
+            )
+            return PlanSpec(
+                operation="revisit",
+                horizon_h=horizon,
+                auto_expand=False,
+                window_user_set=self.window_hours is not None,
+                temporal_coverage_target_pct=None,
+                mrt_target_minutes=float(self.revisit_hours) * 60.0,
+                n_budget=None,
+                area_target_pct=100.0,
+                fallback_area_target_pct=100.0,
+                allow_area_fallback=False,
+                exact_budget=None,
+                **common,
+            )
+        # 旧五个任务：窗口由 hours 直接给，面积目标沿用旧默认 90%。
+        area_target = float(self.area_target_pct) if self.area_target_pct is not None else 90.0
+        fallback = (
+            float(self.fallback_area_target_pct)
+            if self.fallback_area_target_pct is not None
+            else min(90.0, area_target)
+        )
+        exact_budget = self.exact_budget
+        if engine == "task4" and exact_budget is None:
+            # 任务⑤对外是“给定星数”，默认补满到 N。
+            exact_budget = True
+        return PlanSpec(
+            operation=engine,
+            horizon_h=float(self.hours),
+            auto_expand=bool(self.auto_expand) if engine == "task1" else False,
+            window_user_set=False,
+            # 旧 task1/task3 按面积口径：至少成像一次即覆盖。
+            temporal_coverage_target_pct=0.001 if engine in {"task1", "task3"} else None,
+            mrt_target_minutes=(
+                float(self.mrt_target_minutes) if self.mrt_target_minutes is not None else 2880.0
+            )
+            if engine == "task2"
+            else None,
+            n_budget=(self.n_budget or 3) if engine in {"task3", "task4", "task5"} else None,
+            area_target_pct=area_target,
+            fallback_area_target_pct=fallback,
+            allow_area_fallback=True,
+            exact_budget=exact_budget,
+            **common,
         )
 
 
@@ -158,10 +282,12 @@ class JobStore:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="plan")
         self._max_jobs = max_jobs
 
-    def create(self, spec: PlanSpec) -> dict[str, Any]:
+    def create(self, spec: PlanSpec, task: str = "task1", label: str = "") -> dict[str, Any]:
         job_id = uuid.uuid4().hex[:12]
         job = {
             "job_id": job_id,
+            "task": task,
+            "task_label": label,
             "status": "queued",
             "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             "progress": {
@@ -238,6 +364,11 @@ class JobStore:
                 job = self._jobs.get(job_id)
                 if job is None:
                     return
+                result["task"] = job.get("task") or "task1"
+                result["task_label"] = job.get("task_label") or TASK_LABELS.get(
+                    result["task"], ""
+                )
+                result["engine_operation"] = result.get("operation")
                 job["status"] = "completed"
                 job["result"] = result
             self._set_progress(job_id, "done", "完成", None, None)
@@ -334,7 +465,11 @@ def plan_options() -> dict[str, Any]:
 
 @router.post("/plans", status_code=status.HTTP_202_ACCEPTED)
 def create_plan(payload: PlanCreate) -> dict[str, Any]:
-    job = JOBS.create(payload.to_spec())
+    job = JOBS.create(
+        payload.to_spec(),
+        task=payload.operation,
+        label=TASK_LABELS.get(payload.operation, ""),
+    )
     return {
         "ok": True,
         "job_id": job["job_id"],
@@ -381,7 +516,7 @@ def create_report(job_id: str) -> dict[str, Any]:
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "plan_not_completed", "job_id": job_id, "status": job["status"]},
         )
-    info = write_report(job["result"], job_id)
+    info = write_report(job["result"], job_id, task=job.get("task"))
     return {"ok": True, **info, "report_url": f"/api/v1/plans/{job_id}/report"}
 
 

@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from .renderer import report_root, task_key
+from .renderer import canonical_key, report_root, task_key
 
 MAX_LIMIT = 500
 
@@ -75,7 +75,7 @@ def list_reports(
     """按生成时间倒序列出历史报告；``operation`` 接受 task1..task5 或旧 slug。"""
 
     base = _base(root)
-    wanted = task_key(operation) if operation else None
+    wanted = canonical_key(operation) if operation else None
     runs: list[dict[str, Any]] = []
     by_task: dict[str, int] = {}
     for run_dir in iter_run_dirs(base):
@@ -83,6 +83,7 @@ def list_reports(
         if meta is None:
             continue
         task = str(meta.get("task") or task_key(meta.get("operation")))
+        task = canonical_key(task)
         by_task[task] = by_task.get(task, 0) + 1
         if wanted and task != wanted:
             continue

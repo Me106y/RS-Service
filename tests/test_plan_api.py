@@ -20,7 +20,7 @@ def test_plan_job_lifecycle(monkeypatch) -> None:
     response = client.post(
         "/api/v1/plans",
         json={
-            "operation": "revisit",
+            "operation": "task1",
             "aoi_code": "330100",
             "revisit_hours": 48,
             "start_utc": "2026-11-05T00:00:00Z",
@@ -44,7 +44,7 @@ def test_plan_rejects_missing_aoi() -> None:
     client = TestClient(create_app())
     response = client.post(
         "/api/v1/plans",
-        json={"operation": "revisit", "revisit_hours": 48},
+        json={"operation": "task1", "revisit_hours": 48},
     )
     assert response.status_code == 422
 
@@ -63,7 +63,7 @@ def test_report_endpoint_renders_html(monkeypatch, tmp_path) -> None:
     response = client.post(
         "/api/v1/plans",
         json={
-            "operation": "revisit",
+            "operation": "task1",
             "aoi_code": "330100",
             "revisit_hours": 48,
         },
@@ -89,7 +89,7 @@ def test_plans_history_lists_written_reports(monkeypatch, tmp_path) -> None:
     from tests.test_report import fake_result
 
     monkeypatch.setenv("RS_REPORT_DIR", str(tmp_path))
-    write_report(fake_result(), "run-history")
+    write_report(fake_result(), "run-history", task="task1")
     client = TestClient(create_app())
     response = client.get("/api/v1/plans/history")
     assert response.status_code == 200
@@ -108,19 +108,19 @@ def test_plans_history_filters_by_operation(monkeypatch, tmp_path) -> None:
     from tests.test_report import fake_result
 
     monkeypatch.setenv("RS_REPORT_DIR", str(tmp_path))
-    write_report(fake_result(), "run-task1")
-    task3 = fake_result()
-    task3["operation"] = "task_3_max_qualified_area"
-    write_report(task3, "run-task3")
+    write_report(fake_result(), "run-task1", task="task1")
+    task4 = fake_result()
+    task4["operation"] = "task_3_max_qualified_area"
+    write_report(task4, "run-task4", task="task4")
     client = TestClient(create_app())
-    body = client.get("/api/v1/plans/history", params={"operation": "task3"}).json()
-    assert [run["run_id"] for run in body["runs"]] == ["run-task3"]
+    body = client.get("/api/v1/plans/history", params={"operation": "task4"}).json()
+    assert [run["run_id"] for run in body["runs"]] == ["run-task4"]
     assert body["total"] == 1
     # 短 slug 与旧长 slug 等价
     legacy = client.get(
         "/api/v1/plans/history", params={"operation": "task_3_max_qualified_area"}
     ).json()
-    assert [run["run_id"] for run in legacy["runs"]] == ["run-task3"]
+    assert [run["run_id"] for run in legacy["runs"]] == ["run-task4"]
 
 
 def test_plan_progress_is_exposed_while_running(monkeypatch) -> None:
@@ -133,7 +133,7 @@ def test_plan_progress_is_exposed_while_running(monkeypatch) -> None:
     client = TestClient(create_app())
     response = client.post(
         "/api/v1/plans",
-        json={"operation": "revisit", "aoi_code": "330100", "revisit_hours": 48},
+        json={"operation": "task1", "aoi_code": "330100", "revisit_hours": 48},
     )
     job_id = response.json()["job_id"]
 
@@ -163,7 +163,7 @@ def test_plan_progress_is_exposed_while_running(monkeypatch) -> None:
 def test_revisit_window_is_three_t_and_capped() -> None:
     from rs_service.plan_api import PlanCreate
 
-    spec = PlanCreate(operation="revisit", aoi_code="330100").to_spec()
+    spec = PlanCreate(operation="task1", aoi_code="330100").to_spec()
     assert spec.operation == "revisit"
     assert spec.horizon_h == 144.0
     assert spec.mrt_target_minutes == 2880.0
@@ -172,31 +172,31 @@ def test_revisit_window_is_three_t_and_capped() -> None:
     assert spec.allow_area_fallback is False
     assert spec.cloud_filter is False
 
-    seventy_two = PlanCreate(operation="revisit", aoi_code="330100", revisit_hours=72).to_spec()
+    seventy_two = PlanCreate(operation="task1", aoi_code="330100", revisit_hours=72).to_spec()
     assert seventy_two.horizon_h == 216.0
 
-    full = PlanCreate(operation="revisit", aoi_code="330100", revisit_hours=112).to_spec()
+    full = PlanCreate(operation="task1", aoi_code="330100", revisit_hours=112).to_spec()
     assert full.horizon_h == 336.0
 
-    capped = PlanCreate(operation="revisit", aoi_code="330100", revisit_hours=168).to_spec()
+    capped = PlanCreate(operation="task1", aoi_code="330100", revisit_hours=168).to_spec()
     assert capped.horizon_h == 336.0
 
     custom = PlanCreate(
-        operation="revisit", aoi_code="330100", revisit_hours=48, window_hours=120
+        operation="task1", aoi_code="330100", revisit_hours=48, window_hours=120
     ).to_spec()
     assert custom.horizon_h == 120.0
     assert custom.window_user_set is True
 
     with pytest.raises(ValidationError):
-        PlanCreate(operation="revisit", aoi_code="330100", revisit_hours=47)
+        PlanCreate(operation="task1", aoi_code="330100", revisit_hours=47)
     with pytest.raises(ValidationError):
-        PlanCreate(operation="revisit", aoi_code="330100", window_hours=400)
+        PlanCreate(operation="task1", aoi_code="330100", window_hours=400)
 
 
-def test_plan_options_exposes_only_revisit() -> None:
+def test_plan_options_exposes_six_tasks() -> None:
     client = TestClient(create_app())
     body = client.get("/api/v1/plan-options").json()
-    assert [task["operation"] for task in body["tasks"]] == ["revisit"]
+    assert [task["operation"] for task in body["tasks"]] == ["task1", "task2", "task3", "task4", "task5", "task6"]
     assert body["revisit"]["min_hours"] == 48
     assert body["revisit"]["max_hours"] == 168
     assert body["revisit"]["default_hours"] == 48

@@ -2,6 +2,17 @@
 
 RS-Service 的用户可见变化。版本规则见 [VERSIONING.md](https://github.com/Me106y/SIRIAgent/blob/main/docs/VERSIONING.md)。
 
+## [2.5.0] - 2026-12-07
+
+### Added
+
+- 成图恢复六个任务（对外 `task1`..`task6`）：`task1` 区域重访；`task2` 最少星达到覆盖率；`task3` 最少星达到重访；`task4` 给定星数最大化覆盖面积；`task5` 给定星数最小化面积分位 MRT；`task6` 给定星数最小化 ART。`POST /plans` 接受 `operation=task1..task6`，`/plan-options` 返回每个任务的 required/advanced/defaults；引擎内部仍复用 `revisit`/`task1`..`task5` 的历史实现。
+- 报告按 `reports/imaging-plan/<task1..task6>/<run_id>/` 落盘，`meta.json` 与历史列表使用对外编号和任务标签。
+
+### Changed
+
+- 历史 KPI 与报告口径对齐：`task3`（原 task2 口径）显示达标面积，不再显示面积加权 MRT；文档与文案统一为第 04 节「候选与排除」。
+
 ## [2.4.0] - 2026-11-26
 
 ### Added
