@@ -43,7 +43,7 @@ from rs_service.db.session import session_scope
 from ..astro import cloud
 
 # 触发 vendor 的 sys.path 注入，必须在导入 siriagent_skill 之前。
-from . import VENDOR_DIR  # noqa: F401
+from . import VENDOR_DIR, revisit  # noqa: F401
 
 # 推扫相机沿轨只有一个线阵；离散采样之间必须用「v·dt/2」的沿轨半长补齐，
 # 否则 10 s 采样之间会漏掉约 75 km。取 0.55·v·dt（约 10% 重叠）。
@@ -861,43 +861,6 @@ def _annotate_result(
     return result
 
 
-def _attach_ceiling_and_suggestion(
-    result: dict[str, Any],
-    spec: PlanSpec,
-    store: Any,
-) -> None:
-    """补“全目录上限”和不可行时的放宽建议。
-
-    ``_evaluate`` 是 vendor 的内部复核函数；用它把全部候选星一次性算完，
-    比重新跑一遍选星便宜得多，也能回答“是目录不够还是算法没找到”。
-    """
-
-    cards = result.setdefault("summary_cards", {})
-    if spec.mrt_target_minutes is not None:
-        try:
-            import regional_selection  # noqa: PLC0415 - vendor 模块，按需导入
-            ceiling_metrics = regional_selection._evaluate(  # noqa: SLF001 - 同仓 vendor 复核
-                store,
-                range(store.n_satellites),
-                float(spec.mrt_target_minutes) * 60.0,
-                spec.min_simultaneous,
-            )
-            cards["ceiling_area_pct"] = round(
-                float(ceiling_metrics.city.qualified_area_pct or 0.0), 4
-            )
-        except Exception:  # noqa: BLE001 - 上限只是辅助指标，不能拖垮主结果
-            cards.setdefault("ceiling_area_pct", None)
-    if not result.get("feasible") and spec.max_resolution_m <= 10.0:
-        result["suggestion"] = {
-            "kind": "relax_resolution",
-            "max_resolution_m": 1000,
-            "estimated_sats": 1,
-            "source": "FY-3F",
-            "basis": "2026-11-16 杭州 72h / T=24h / 100% 实测：1 颗 FY-3F，221s",
-            "note": "放宽到 ≤1km 会引入 250m 气象星；这只是可达性建议，不会自动切换。",
-        }
-
-
 def _run_once(
     spec: PlanSpec,
     progress: Callable[[str, str, int | None, int | None], None] | None = None,
@@ -940,10 +903,19 @@ def _run_once(
                 captured["store"] = store
                 return store
 
+            def _select(store: Any) -> Any:
+                outcome = revisit.select(
+                    store, float(request.mrt_target_minutes) * 60,
+                    spec.greedy_time_limit_s, spec.selection_time_limit_s,
+                )
+                captured["coverage"] = revisit.coverage(outcome.metrics)
+                return outcome
+
             result = execute_request(
                 request,
                 root=root,
                 window_filter=_capture,
+                selector=_select if spec.operation == "revisit" else None,
                 progress=(
                     progress
                     if spec.cloud_filter or progress is None
@@ -955,8 +927,13 @@ def _run_once(
         finally:
             shutil.rmtree(root, ignore_errors=True)
     _annotate_result(result, candidates, blocked, cloud_stats, tle_info)
-    if spec.operation == "revisit" and captured.get("store") is not None:
-        _attach_ceiling_and_suggestion(result, spec, captured["store"])
+    if spec.operation == "revisit":
+        result["summary_cards"].update(captured["coverage"])
+        result["summary_cards"]["estimate"] = True
+        result["accuracy_note"] = (
+            "覆盖和重访为估算值。SGP4 低轨误差约 1 km/天，过境时间约 ±1 分钟，足迹边缘约 ±2–5 km。"
+        )
+        result["input_summary"]["operation"] = "revisit"
     if progress is not None:
         progress("playback", "回放与报告数据", None, None)
     if captured.get("store") is not None:

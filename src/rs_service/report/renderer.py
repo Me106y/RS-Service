@@ -173,20 +173,10 @@ def _notes(result: dict[str, Any]) -> list[str]:
         )
     elif operation == "revisit":
         minutes = _task2_mrt_target_min(result)
-        cards = result.get("summary_cards") or {}
-        achieved = float(cards.get("qualified_area_pct") or 0.0)
         notes.append(
-            "达标面积：每个 5km 网格代表点的最长重访间隔（含夜间与窗口首尾空档）≤ "
-            f"{_duration_label(minutes)} 的面积占比；100% 指全部网格，不四舍五入。"
+            f"可重访面积按有效访问的最长空档不超过 {_duration_label(minutes)} 计算，含夜间和窗口首尾。"
+            "覆盖比例按裁剪网格面积加权估算。"
         )
-        if achieved + 1e-9 < 100.0:
-            ceiling = cards.get("ceiling_area_pct")
-            ceiling_label = f"{float(ceiling):.1f}%" if ceiling is not None else "未知"
-            notes.append(
-                f"未达标：全部候选星一起算的覆盖也只有 {ceiling_label}，不是选星算法偷懒。"
-                "光学只覆盖白天，单格最长间隔至少是夜间空档（约 12–19 h）；把分辨率放宽到"
-                " ≤1km 时，实测 1 颗 FY-3F（250m）即可在 72h/24h 做到 100%。"
-            )
     elif operation in {"task2", "task_2_min_satellites_mrt"}:
         minutes = _task2_mrt_target_min(result)
         cards = result.get("summary_cards") or {}
@@ -221,7 +211,7 @@ def _notes(result: dict[str, Any]) -> list[str]:
             f"{targets['temporal_coverage_pct']:g}%，达到该阈值的面积占比目标 "
             f"{targets['area_pct']:g}%。"
         )
-    if result.get("city_pass_window_table"):
+    if operation != "revisit" and result.get("city_pass_window_table"):
         notes.append(
             "对目标区域覆盖率 = 这次访问覆盖的网格数 ÷ 目标区域全部裁剪网格数；"
             "整体是否达标看所有访问的并集（首屏的面积数字），不是单次访问的覆盖率。"
@@ -237,6 +227,16 @@ def _notes(result: dict[str, Any]) -> list[str]:
         notes.append(f"TLE 最大年龄 {tle['max_age_hours']:g} 小时。")
     notes.append("TLE 每日同步；SGP4 在 LEO 约 1 km/天，结果只用于可行性初判。")
     return list(dict.fromkeys(notes))
+
+
+def _coverage_label(value: float | None) -> str:
+    if value is None:
+        return "—"
+    if 99.94 < value < 100:
+        return ">99.99" if value > 99.99 else f"{value:.2f}"
+    if 0 < value < 0.05:
+        return "<0.01" if value < 0.01 else f"{value:.2f}"
+    return f"{value:.1f}"
 
 
 def render_report(result: dict[str, Any], run_id: str | None = None) -> str:
@@ -335,6 +335,14 @@ def render_report(result: dict[str, Any], run_id: str | None = None) -> str:
         target_unit = "h"
         budget_label = ""
         budget_value = ""
+    elif is_revisit:
+        target_label = f"{_duration_label(task2_target_min)} 内可重访"
+        target_value = _coverage_label(cards.get("qualified_area_pct"))
+        target_unit = "%" if target_value != "—" else ""
+        budget_label = "至少覆盖一次"
+        budget_value = _coverage_label(cards.get("covered_area_pct"))
+        if budget_value != "—":
+            budget_value += "%"
     elif is_task2:
         # task2 的“达标”同时受面积目标与最长重访目标约束：只写目标面积会让人以为
         # 0.0% 是算法坏了，其实多半是重访目标低于物理下限（光学夜间无过境）。
@@ -380,11 +388,8 @@ def render_report(result: dict[str, Any], run_id: str | None = None) -> str:
             f"{label}：选中 <em>{count}</em> 颗，面积加权 ART "
             f"<em>{float(cards.get('area_weighted_art_minutes') or 0.0) / 60.0:.1f} h</em>"
         )
-    elif is_revisit and not result.get("feasible"):
-        headline = (
-            f"{label}：未达标，最好方案覆盖 "
-            f"<em>{float(cards.get('ceiling_area_pct') or area_pct):.1f}%</em>"
-        )
+    elif is_revisit:
+        headline = f"区域重访 · 选中 <em>{count}</em> 颗卫星"
     else:
         headline = f"{label}：选中 <em>{count}</em> 颗，达标面积 <em>{area_pct:.1f}%</em>"
 
@@ -400,6 +405,7 @@ def render_report(result: dict[str, Any], run_id: str | None = None) -> str:
         title=f"成图编成 · {city.get('name', '')}",
         generated_at=datetime.now(BJ).strftime("%Y-%m-%d %H:%M"),
         headline=headline,
+        coverage_label=_coverage_label,
         operation_label=label,
         city_name=city.get("name") or "—",
         city_area=float(city.get("area_km2") or 0.0),
@@ -426,7 +432,11 @@ def render_report(result: dict[str, Any], run_id: str | None = None) -> str:
         is_revisit=is_revisit,
         weak_metric_mode=weak_metric_mode,
         feasible=bool(result.get("feasible")),
-        optimality=result.get("optimality") or "—",
+        optimality={
+            "proven_optimal": "已验证星数最少",
+            "time_limited": "已达到求解时限，星数可能继续减少",
+            "feasible_heuristic": "整数求解器不可用，已采用贪心选星方案",
+        }.get(result.get("optimality"), "已完成") if is_revisit else result.get("optimality") or "—",
         sat_count=count,
         cards=cards,
         sats=sats,
@@ -441,7 +451,7 @@ def render_report(result: dict[str, Any], run_id: str | None = None) -> str:
         sat_colors={str(item["sat_id"]): item["color"] for item in sats},
         tick_ms=tick_ms,
         speed_label=f"{tick_ms / 1000:.1f} 秒/步",
-        accuracy_note=ACCURACY_NOTE,
+        accuracy_note=result.get("accuracy_note") or ACCURACY_NOTE,
         algo_label="coverage-engine 0.1.0-rc.1 · RS-Service",
         purchase_run_id=run_id,
     )
@@ -466,6 +476,8 @@ def _task2_mrt_target_min(result: dict[str, Any]) -> float | None:
         seconds = node.get("mrt_target_s")
         if seconds is not None:
             return float(seconds) / 60.0
+    if (result.get("targets") or {}).get("revisit_hours") is not None:
+        return float(result["targets"]["revisit_hours"]) * 60
     mrt_minutes = (result.get("targets") or {}).get("mrt_minutes")
     return float(mrt_minutes) if mrt_minutes is not None else None
 
@@ -506,8 +518,8 @@ def build_kpi(key: str, result: dict[str, Any]) -> dict[str, Any]:
     if key == "revisit":
         return {
             "key": "qualified_area_pct",
-            "label": "达标面积（≤T）",
-            "value": _round(cards.get("qualified_area_pct")),
+            "label": "可重访面积",
+            "value": cards.get("qualified_area_pct"),
             "unit": "%",
         }
     if key == "task2":
