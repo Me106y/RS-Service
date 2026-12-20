@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from sqlalchemy import delete, select, func
+from sqlalchemy import delete, func, select
 
 from rs_service.db.models import (
     PassWindow,
