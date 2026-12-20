@@ -2,6 +2,12 @@
 
 RS-Service 的用户可见变化。版本规则见 [VERSIONING.md](https://github.com/Me106y/SIRIAgent/blob/main/docs/VERSIONING.md)。
 
+## [2.5.1] - 2026-12-20
+
+### Fixed
+
+- 区域重访报告和结果页的次数分布不再单列“至少重访 1 次”，保留“至少覆盖 1 次”并从“至少重访 2 次”起展示。
+
 ## [2.5.0] - 2026-12-20
 
 ### Added
