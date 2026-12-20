@@ -268,7 +268,7 @@ def test_plan_create_requires_aoi() -> None:
             aoi_wkt="POLYGON ((120 30, 121 30, 121 31, 120 30))",
         )
     spec = PlanCreate(operation="revisit", aoi_code="330100").to_spec()
-    assert spec.area_target_pct == 100.0
+    assert spec.area_target_pct is None
     assert spec.temporal_coverage_target_pct is None
 
 

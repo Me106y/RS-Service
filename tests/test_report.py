@@ -350,3 +350,16 @@ def test_task5_report_uses_area_weighted_art() -> None:
     assert "达标面积" not in html
     # 薄弱区保留 时间覆盖率 + ART 两列
     assert '<th class="num">ART</th>' in html
+
+
+def test_revisit_partial_coverage():
+    result = fake_result()
+    result.update(operation="revisit", feasible=False, targets={"revisit_hours": 48, "mrt_minutes": 2880})
+    result["summary_cards"].update(qualified_area_pct=65, covered_area_pct=90,
+                                   coverage_by_visit_pct=[90, 70, 60, 50])
+    html = render_report(result)
+    assert "至少重访 3 次" in html and "至少覆盖 1 次" in html
+    assert "至少重访 4 次" not in html
+    assert "内可重访" not in html and "至少覆盖一次" not in html
+    assert 'class="lab"' not in html
+    assert "未达标" not in html and "可行性 <b>" not in html and "目标 100%" not in html

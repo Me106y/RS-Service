@@ -40,7 +40,7 @@ TASKS: tuple[dict[str, Any], ...] = (
         "label": "区域重访",
         "required": ["revisit_hours"],
         "advanced": [],
-        "description": "给定区域与重访时间 T（48–168h，默认 48），求最少卫星；窗口自动取 min(3T, 336h)，面积目标固定 100%。",
+        "description": "给定区域与重访时间 T（48–168h，默认 48），优先扩大可重访面积，再减少卫星数量。",
     },
 )
 
@@ -108,8 +108,6 @@ class PlanCreate(BaseModel):
             temporal_coverage_target_pct=None,
             mrt_target_minutes=float(self.revisit_hours) * 60.0,
             n_budget=None,
-            area_target_pct=100.0,
-            fallback_area_target_pct=100.0,
             allow_area_fallback=False,
             exact_budget=None,
             max_windows=self.max_windows,
@@ -299,7 +297,7 @@ def plan_options() -> dict[str, Any]:
             "window_cap_hours": 336,
             "window_rule": "min(3T, 336)，可被 window_hours 覆盖",
             "window_user_settable": True,
-            "area_target_pct": 100,
+            "area_target_pct": None,
             "cloud_filter_default": False,
         },
         "sensor_types": [

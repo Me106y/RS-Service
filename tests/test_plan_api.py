@@ -167,8 +167,8 @@ def test_revisit_window_is_three_t_and_capped() -> None:
     assert spec.operation == "revisit"
     assert spec.horizon_h == 144.0
     assert spec.mrt_target_minutes == 2880.0
-    assert spec.area_target_pct == 100.0
-    assert spec.fallback_area_target_pct == 100.0
+    assert spec.area_target_pct is None
+    assert spec.fallback_area_target_pct is None
     assert spec.allow_area_fallback is False
     assert spec.cloud_filter is False
 
@@ -193,7 +193,10 @@ def test_revisit_window_is_three_t_and_capped() -> None:
         PlanCreate(operation="revisit", aoi_code="330100", window_hours=400)
 
 
-def test_plan_options_exposes_only_revisit() -> None:
+def test_plan_options_exposes_only_revisit(seeded_db, monkeypatch) -> None:
+    from rs_service.settings import settings
+
+    monkeypatch.setattr(settings, "database_url", seeded_db)
     client = TestClient(create_app())
     body = client.get("/api/v1/plan-options").json()
     assert [task["operation"] for task in body["tasks"]] == ["revisit"]
@@ -202,6 +205,6 @@ def test_plan_options_exposes_only_revisit() -> None:
     assert body["revisit"]["default_hours"] == 48
     assert body["revisit"]["window_cap_hours"] == 336
     assert body["revisit"]["window_user_settable"] is True
-    assert body["revisit"]["area_target_pct"] == 100
+    assert body["revisit"]["area_target_pct"] is None
     assert body["aoi_limits"]["max_area_km2"] == 20000
     assert all(item["level"] != "province" for item in body["aoi"])

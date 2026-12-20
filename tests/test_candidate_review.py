@@ -172,6 +172,36 @@ def test_candidate_review_marks_alternate_when_replacement_holds(
     assert row["replaces"] == ["101"]
 
 
+def test_candidate_review_uses_recommended_area_as_benchmark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Q9 没有全区达标线：基准是推荐方案可重访面积，不是 100%。"""
+
+    store = _store()
+
+    def fake_evaluate(_store, indices, _mrt, _min_sim):
+        combo = set(int(item) for item in indices)
+        return _metrics(3 if combo == {0} or combo == {1} else 0)
+
+    monkeypatch.setattr(cr, "_evaluate", fake_evaluate)
+    review = build_candidate_review(
+        store=store,
+        profiles=[{"norad_id": 102, "name": "B"}],
+        catalog=[{"norad_id": 101, "name": "A"}, {"norad_id": 102, "name": "B"}],
+        selected_indices=(0,),
+        selected_ids=[101],
+        mrt_target_s=3600.0,
+        target_area_pct=75.0,
+        aoi_point=None,
+        horizon_h=48.0,
+    )
+    row = next(item for item in review["rows"] if item["sat_id"] == 102)
+    assert row["reason"] == "alternate"
+    assert row["verdict"] == "candidate"
+    assert row["replaces"] == ["101"]
+    assert review["targets"]["area_pct"] == 75.0
+
+
 def test_candidate_review_degrades_past_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     store = _store()
 
@@ -245,7 +275,7 @@ def _revisit_result() -> dict:
                     {"code": "data_unavailable", "label": "数据不可用", "count": 1},
                 ],
             },
-            "targets": {"area_pct": 100.0, "total_cells": 782, "target_cells": 782},
+            "targets": {"area_pct": 100.0, "qualified_area_pct": 100.0, "total_cells": 782},
             "ties": {"greedy_only": [], "ilp_only": [], "shared_count": 1},
             "cloud": {"filtered": False, "dropped_windows": 0, "no_data_pct": 0.0},
             "method_notes": ["备选判定基于覆盖并集重算（替换某颗入选星），未逐星重跑 ILP。"],
@@ -309,14 +339,16 @@ def _revisit_result() -> dict:
     }
 
 
-def test_report_renders_review_section_and_keeps_two_kpis() -> None:
+def test_report_renders_review_section_and_drops_old_kpis() -> None:
     html = render_report(_revisit_result())
     assert "候选与排除" in html
     assert "目录里共 3 颗：入选 1、备选 0、未采用 2" in html
     assert "轨迹未经过 AOI" in html
     assert "数据不可用" in html
-    labels = re.findall(r'<div class="lab">([^<]+)</div>', html)
-    assert labels == ["选中卫星", "达标面积（最长重访 ≤ 48 h · 目标 100%）"]
+    # 首屏不再渲染 KPI strip，只保留选中星数与次数分布。
+    assert 'class="lab"' not in html
+    assert "单星可重访" in html
+    assert '<a href="#review"><span class="idx">04</span>候选与排除</a>' in html
     # 同源断言：报告里逐颗的行数必须等于 plan.json 里的 rows 长度。
     section = html.split('id="review"', 1)[1].split("</section>", 1)[0]
     assert len(re.findall(r'<span class="sat-id">', section)) == 3

@@ -564,6 +564,7 @@ def execute_request(
     *,
     root: str | Path | None = None,
     window_filter: Callable[[Any], Any] | None = None,
+    selector: Callable[[Any], TaskOutcome] | None = None,
     progress: Callable[[str, str, int | None, int | None], None] | None = None,
 ) -> dict[str, Any]:
     """完成一次同机 Skill 请求；选星模式内部只传播一次轨道。
@@ -674,7 +675,7 @@ def execute_request(
         selection_start = time.perf_counter()
         if progress is not None:
             progress("selection", "选星（贪心 + ILP）", 1, 2)
-        outcome = run_selection_task(request, store)
+        outcome = selector(store) if selector else run_selection_task(request, store)
         selection_seconds = time.perf_counter() - selection_start
         if progress is not None:
             progress("selection", "选星（贪心 + ILP）", 2, 2)
