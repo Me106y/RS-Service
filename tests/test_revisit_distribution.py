@@ -34,28 +34,43 @@ def sample():
     return store
 
 
-def test_partial_area_and_unbounded_revisits():
+def test_partial_area_and_capped_revisits():
     store = sample()
     result = revisit.select(store, 48 * 3600, 60, 30)
     assert result.selected_sat_indices == (0,)
     assert result.feasible
-    cards = revisit.coverage(result.metrics)
+    cap = revisit.max_revisits(144 * 3600, 48 * 3600)
+    assert cap == 3
+    cards = revisit.coverage(result.metrics, cap)
     assert cards["qualified_area_pct"] == 65
     assert cards["covered_area_pct"] == 90
-    assert cards["coverage_by_visit_pct"] == [90, 65, 65, 65, 65]
+    # 同格 5 次访问（重访 4 次）在 144h/48h 下封顶到 3 次重访，超出并入最高档。
+    assert cards["coverage_by_visit_pct"] == [90, 65, 65, 65]
+
+
+def test_cap_is_floor_of_window_over_interval():
+    assert revisit.max_revisits(144 * 3600, 48 * 3600) == 3
+    assert revisit.max_revisits(48 * 3600, 48 * 3600) == 1
+    assert revisit.max_revisits(48 * 3600, 168 * 3600) == 0
+    assert revisit.max_revisits(336 * 3600, 48 * 3600) == 7
+    assert revisit.max_revisits(144 * 3600, 0) == 0
 
 
 def test_short_window_and_no_visits():
     store = sample()
     store.end_utc = store.start_utc + timedelta(hours=48)
     assert (
-        revisit.coverage(revisit.select(store, 48 * 3600, 60, 30).metrics)["qualified_area_pct"]
+        revisit.coverage(
+            revisit.select(store, 48 * 3600, 60, 30).metrics,
+            revisit.max_revisits(48 * 3600, 48 * 3600),
+        )["qualified_area_pct"]
         == 90
     )
     store.windows.clear()
-    assert revisit.coverage(revisit.select(store, 48 * 3600, 60, 30).metrics)[
-        "coverage_by_visit_pct"
-    ] == [0]
+    assert revisit.coverage(
+        revisit.select(store, 48 * 3600, 60, 30).metrics,
+        revisit.max_revisits(48 * 3600, 48 * 3600),
+    )["coverage_by_visit_pct"] == [0]
 
 
 def test_no_periodic_area_still_returns_once_coverage():

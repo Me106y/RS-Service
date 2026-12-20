@@ -12,8 +12,23 @@ from regional_opportunities import OpportunityStore
 from siriagent_skill.facade import TaskOutcome
 
 
-def coverage(metrics: RegionalMetricsResult) -> dict:
-    """数组第 i 项为至少覆盖 i+1 次（重访 i 次）的全区面积百分比。"""
+def max_revisits(window_seconds: float, revisit_seconds: float) -> int:
+    """评估窗口内最多可展示的重访次数：floor(W/T)。"""
+
+    if revisit_seconds <= 0:
+        return 0
+    return max(0, int(window_seconds // revisit_seconds))
+
+
+def coverage(
+    metrics: RegionalMetricsResult, max_revisit_count: int | None = None
+) -> dict:
+    """数组第 i 项为至少覆盖 i+1 次（重访 i 次）的全区面积百分比。
+
+    ``max_revisit_count`` 为展示档位上限（通常 floor(W/T)）；超出最高档的
+    访问次数并入最高档，不改变可重访面积本身。
+    """
+
     areas = Counter()
     qualified = 0.0
     for cell in metrics.grid_metrics:
@@ -26,11 +41,13 @@ def coverage(metrics: RegionalMetricsResult) -> dict:
     def percent(area):
         return min(100.0, round(100 * area / total, 6)) if total else 0.0
 
-    cumulative = 0.0
-    levels = [0.0] * max(1, max(areas, default=0))
-    for n in range(len(levels), 0, -1):
-        cumulative += areas[n]
-        levels[n - 1] = percent(cumulative)
+    limit = max(areas, default=0)
+    if max_revisit_count is not None:
+        limit = min(limit, max_revisit_count + 1)
+    limit = max(1, limit)
+    levels = [0.0] * limit
+    for n in range(limit, 0, -1):
+        levels[n - 1] = percent(sum(area for count, area in areas.items() if count >= n))
     return dict(
         qualified_area_pct=percent(qualified),
         covered_area_pct=levels[0],
@@ -110,7 +127,8 @@ def select(store: OpportunityStore, seconds: float, greedy_seconds: float, ilp_s
         replace(c, qualified=bool(c.qualified and c.merged_coverage_window_count))
         for c in metrics.grid_metrics
     )
-    cards = coverage(metrics)
+    window_seconds = (store.end_utc - store.start_utc).total_seconds()
+    cards = coverage(metrics, max_revisits(window_seconds, seconds))
     city = replace(
         metrics.city,
         qualified_area_pct=cards["qualified_area_pct"],

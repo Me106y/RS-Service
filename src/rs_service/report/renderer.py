@@ -149,7 +149,8 @@ def _notes(result: dict[str, Any]) -> list[str]:
         notes.append(f"云量未过滤：{cloud.get('reason') or '未启用'}。")
     blocked = result.get("blocked_satellites") or []
     if blocked:
-        notes.append(f"未参与选星 {len(blocked)} 颗，原因见任务结果。")
+        where = "第 04 节「候选与排除」" if result.get("candidate_review") else "任务结果"
+        notes.append(f"未参与选星 {len(blocked)} 颗，原因见{where}。")
     targets = result.get("targets") or {}
     operation = result.get("operation")
     if operation in {"task1", "task_1_min_satellites_temporal"}:
@@ -172,10 +173,9 @@ def _notes(result: dict[str, Any]) -> list[str]:
             "task5 不设面积目标，报告不展示面积达标率。"
         )
     elif operation == "revisit":
-        minutes = _task2_mrt_target_min(result)
         notes.append(
-            f"可重访面积按有效访问的最长空档不超过 {_duration_label(minutes)} 计算，含夜间和窗口首尾。"
-            "覆盖比例按裁剪网格面积加权估算。"
+            "重访次数分布：首次覆盖后每次独立访问计一次重访，各档为全区裁剪面积加权的累计占比，"
+            "不能相加；档位按评估窗口 W ÷ 重访间隔 T 向下取整封顶，超出最高档的次数并入最高档。"
         )
     elif operation in {"task2", "task_2_min_satellites_mrt"}:
         minutes = _task2_mrt_target_min(result)
@@ -397,6 +397,9 @@ def render_report(result: dict[str, Any], run_id: str | None = None) -> str:
     accesses = playback.get("accesses") or []
     tick_ms = max(900, min(2500, 12000 // max(1, events_count)))
 
+    revisit_cap = None
+    if is_revisit and hours and task2_target_min:
+        revisit_cap = max(0, int(float(hours) // (float(task2_target_min) / 60.0)))
     environment = Environment(
         loader=FileSystemLoader(str(TEMPLATES)),
         autoescape=select_autoescape(["html"]),
@@ -454,7 +457,53 @@ def render_report(result: dict[str, Any], run_id: str | None = None) -> str:
         accuracy_note=result.get("accuracy_note") or ACCURACY_NOTE,
         algo_label="coverage-engine 0.1.0-rc.1 · RS-Service",
         purchase_run_id=run_id,
+        review=_review_view(result),
+        revisit_cap=revisit_cap,
     )
+
+
+def _review_view(result: dict[str, Any]) -> dict[str, Any] | None:
+    """把 ``candidate_review`` 整理成模板可直接渲染的分组视图。
+
+    报告只读 plan.json 里的这一份，不再做任何卫星级计算（同源断言要求
+    报告里的颗数等于 rows 长度）。
+    """
+
+    review = result.get("candidate_review")
+    if not isinstance(review, dict) or not review:
+        return None
+    # 拷贝后再补展示字段：渲染不能污染 plan.json 里的同一份 dict。
+    rows = [dict(row) for row in (review.get("rows") or [])]
+    summary = review.get("summary") or {}
+    targets = review.get("targets") or {}
+    verdict_labels = {"selected": "入选", "candidate": "备选", "excluded": "未采用"}
+    for row in rows:
+        row["verdict_label"] = verdict_labels.get(str(row.get("verdict")), str(row.get("verdict")))
+    groups = []
+    for item in summary.get("groups") or []:
+        code = item.get("code")
+        members = [row for row in rows if row.get("reason") == code]
+        groups.append(
+            {
+                "code": code,
+                "label": item.get("label") or code,
+                "count": int(item.get("count") or len(members)),
+                "rows": members,
+                "top": members[:5],
+            }
+        )
+    return {
+        "degraded": bool(review.get("degraded")),
+        "total": int(review.get("catalog_total") or len(rows)),
+        "selected": int(summary.get("selected") or 0),
+        "candidate": int(summary.get("candidate") or 0),
+        "excluded": int(summary.get("excluded") or 0),
+        "groups": groups,
+        "ties": review.get("ties") or {},
+        "cloud": review.get("cloud") or {},
+        "notes": review.get("method_notes") or [],
+        "targets": targets,
+    }
 
 
 def _duration_label(minutes: float | None) -> str:
