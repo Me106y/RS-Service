@@ -314,8 +314,10 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
     <strong>重访次数分布 · 面积占比估算</strong>
     <p class="fine">首次覆盖后每次独立访问计一次重访。各档包含更高次数的面积，不能相加。档位按评估窗口 ÷ 重访间隔向下取整封顶{% if revisit_cap is not none %}（当前最多 {{ revisit_cap }} 次重访）{% endif %}，超出部分并入最高档。</p>
     {% for pct in cards.coverage_by_visit_pct or [] %}
+    {% if loop.index0 != 1 %}
     <div><span>{% if loop.first %}至少覆盖 1 次{% else %}至少重访 {{ loop.index0 }} 次{% endif %}</span>
       <i><b style="width:{{ pct }}%"></b></i><span>{{ coverage_label(pct)|e }}%</span></div>
+    {% endif %}
     {% else %}—{% endfor %}
     {% if cards.coverage_by_visit_pct and cards.coverage_by_visit_pct|length == 1 %}<p>没有重复访问</p>{% endif %}
   </div>

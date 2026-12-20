@@ -51,7 +51,7 @@ curl -s http://127.0.0.1:8766/api/v1/satellites/40118
 - 口径：默认 `W = min(3T, 336h)`；T 为整数，范围 48–168，默认 48。可选 `window_hours`（48–336）覆盖默认窗口，此时 `window.window_rule="user"`。无全区达标线，`allow_area_fallback=false`；`auto_expand=false`。未指定 `window_hours` 且 T>112h 时 W 达到 336h 上限（14 天），结果 `window.capped_by_horizon=true` 并标注。
 - 同一组选中卫星按全区裁剪面积加权。每个 5 km 网格合并重叠及相接的有效时段。至少有一次访问且最长空档（含夜间与窗口首尾）≤ T 计入可重访面积。若全目录没有可按期访问的网格，优先覆盖能访问一次的区域。
 - `targets.revisit_hours` 为 T，`targets.area_pct` 和 `targets.temporal_coverage_pct` 为 null。完成计算的方案 `feasible=true`，即使部分覆盖。星数最优性用 `optimality` 表示，已证明最优为 `proven_optimal`，超时为 `time_limited`，求解器不可用时保留贪心方案并标记 `feasible_heuristic`。
-- `summary_cards` 中 `estimate=true`，`qualified_area_pct` 是可重访面积占比，`covered_area_pct` 是至少一次覆盖占比，`coverage_by_visit_pct[i]` 是至少覆盖 i+1 次（至少重访 i 次）的累计面积百分比；次数档位按 `⌊W/T⌋` 次重访封顶（长度最多为 `⌊W/T⌋+1`），超出最高档的次数并入最高档，无覆盖时为 [0]。两项面积 KPI 仍供选星与历史列表使用，报告与结果页不展示。
+- `summary_cards` 中 `estimate=true`，`qualified_area_pct` 是可重访面积占比，`covered_area_pct` 是至少一次覆盖占比，`coverage_by_visit_pct[i]` 是至少覆盖 i+1 次（至少重访 i 次）的累计面积百分比；次数档位按 `⌊W/T⌋` 次重访封顶（长度最多为 `⌊W/T⌋+1`），超出最高档的次数并入最高档，无覆盖时为 [0]。报告与结果页不单列“至少重访 1 次”（`i=1`）这一档，从“至少重访 2 次”起展示。两项面积 KPI 仍供选星与历史列表使用，报告与结果页不展示。
 - 进度：`GET /plans/{job_id}` 的 `progress={stage,label,current,total,pct,elapsed_s,updated_at}`；阶段 `prepare/grid/opportunities/cloud/selection/metrics/playback/done`。机会阶段 `current/total` 是已传播卫星数；选星阶段 1/2、2/2。前端 1.2s 轮询，不提供 ETA。
 - AOI：只支持市/区县 adcode 或浙江省内 `POLYGON` WKT；自定义面积 >20,000 km² 返回 `aoi_too_large`，省级 AOI 也返回 `aoi_too_large`。
 - 载荷：只对光学开放；`sensor_types` 固定 `["optical"]`；`max_resolution_m` 只接受 1/2/5/10。目录 203 颗（全部 ≤10m 光学，含 3 颗 Sentinel-2、110 颗 PlanetScope Flock），可规划 203 颗；新增星按 `official/vendor/approx` 标 `confidence` 并保存 `source_url`，报告与目录可追溯。高光谱保留在星历，不参与本场景。
