@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""区域重访数据闸门：验证「补星后杭州 72h / 24h / 100%」是否真的可达。
-
-用法：
-    .venv/bin/python scripts/revisit_gate.py --aoi 330100 --revisit-hours 24
-    .venv/bin/python scripts/revisit_gate.py --aoi 330100 --revisit-hours 24 --start-utc 2026-11-16T08:00:00Z
-
-退出码：0 = 可行且达标面积达标；1 = 不可行/未达标；2 = 参数错误。
-"""
+"""杭州区域重访复核。默认核对累计比例，可选 --expect-area 指定回归下限。"""
 
 from __future__ import annotations
 
@@ -31,14 +24,14 @@ def _parse_start(value: str | None) -> datetime:
 def main() -> int:
     parser = argparse.ArgumentParser(description="区域重访数据闸门")
     parser.add_argument("--aoi", default="330100", help="AOI adcode，默认杭州")
-    parser.add_argument("--revisit-hours", type=int, default=24, choices=(24, 48, 72))
+    parser.add_argument("--revisit-hours", type=int, default=48, choices=range(48, 169))
     parser.add_argument("--max-resolution-m", type=float, default=10.0)
-    parser.add_argument("--expect-area", type=float, default=100.0)
+    parser.add_argument("--expect-area", type=float, default=None)
     parser.add_argument("--cloud-filter", action="store_true")
     parser.add_argument("--start-utc", default=None)
     args = parser.parse_args()
 
-    horizon = min(3.0 * args.revisit_hours, 168.0)
+    horizon = min(3.0 * args.revisit_hours, 336.0)
     spec = PlanSpec(
         operation="revisit",
         aoi_code=args.aoi,
@@ -47,8 +40,6 @@ def main() -> int:
         sensor_types=("optical",),
         max_resolution_m=args.max_resolution_m,
         mrt_target_minutes=float(args.revisit_hours) * 60.0,
-        area_target_pct=100.0,
-        fallback_area_target_pct=100.0,
         allow_area_fallback=False,
         cloud_filter=args.cloud_filter,
         method="both",
@@ -61,8 +52,13 @@ def main() -> int:
     cards = result.get("summary_cards") or {}
     selection = (result.get("selection") or {}).get("recommended_result") or {}
     area = float(cards.get("qualified_area_pct") or 0.0)
-    ceiling = cards.get("ceiling_area_pct")
-    passed = bool(result.get("feasible")) and area + 1e-9 >= args.expect_area
+    levels = cards.get("coverage_by_visit_pct") or []
+    passed = (
+        bool(levels) and levels[0] == cards.get("covered_area_pct")
+        and 0 <= area <= levels[0] <= 100
+        and all(a >= b >= 0 for a, b in zip(levels, levels[1:], strict=False))
+        and (args.expect_area is None or area >= args.expect_area)
+    )
     payload = {
         "gate": "pass" if passed else "fail",
         "aoi": args.aoi,
@@ -73,7 +69,9 @@ def main() -> int:
         "feasible": bool(result.get("feasible")),
         "optimality": result.get("optimality"),
         "qualified_area_pct": area,
-        "ceiling_area_pct": ceiling,
+        "covered_area_pct": cards.get("covered_area_pct"),
+        "coverage_by_visit_pct": levels,
+        "accuracy_note": result.get("accuracy_note"),
         "satellite_count": cards.get("satellite_count"),
         "selected_sat_ids": selection.get("selected_sat_ids") or [],
         "candidate_count": result.get("candidate_count"),

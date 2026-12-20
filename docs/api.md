@@ -37,7 +37,7 @@ curl -s http://127.0.0.1:8766/api/v1/satellites/40118
 
 ## 成图规划 `/api/v1/plans`
 
-v2.0.0 只有一个场景 `revisit`：给定区域 + 重访时间 T，求最少卫星；面积目标固定 100%。旧 task1~task5 的新入口已移除，旧报告仍可读。
+区域重访优先最大化可重访面积，再减少卫星数。旧报告仍可读。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -48,20 +48,21 @@ v2.0.0 只有一个场景 `revisit`：给定区域 + 重访时间 T，求最少�
 | GET | `/plans/{job_id}/report` | 报告 HTML 本体（按 `run_id` 扫任务子目录） |
 | GET | `/plans/history` | 历史报告扁平列表（只读 `meta.json`）；新 run `task="revisit"`，旧 run 保留 `task1..task5` |
 
-- 口径：默认 `W = min(3T, 336h)`；T 为整数，范围 48–168，默认 48。可选 `window_hours`（48–336）覆盖默认窗口，此时 `window.window_rule="user"`。面积目标固定 100，`allow_area_fallback=false`；`auto_expand=false`。未指定 `window_hours` 且 T>112h 时 W 达到 336h 上限（14 天），结果 `window.capped_by_horizon=true` 并标注。
-- 判定：每个 5 km 网格代表点的最长重访间隔（**含夜间与窗口首尾空档**）≤ T；全部网格达标才算可行。`summary_cards.qualified_area_pct` 是达标面积；`summary_cards.ceiling_area_pct` 是全部候选星一起算的“全目录上限”，不可行时用来区分“目录不够”与“算法没找到”。
-- 结果字段：`targets.revisit_hours`、`targets.area_pct=100`、`targets.temporal_coverage_pct=null`；`window.window_rule="3T"`、`window.used_horizon_h`、`window.capped_by_tle`；`optimality ∈ proven_optimal|time_limited|infeasible_heuristic`；`suggestion` 仅在不可行且 ≤10m 时给出“放宽到 ≤1km 可 100%”的结构化建议（不自动切换）。
+- 口径：默认 `W = min(3T, 336h)`；T 为整数，范围 48–168，默认 48。可选 `window_hours`（48–336）覆盖默认窗口，此时 `window.window_rule="user"`。无全区达标线，`allow_area_fallback=false`；`auto_expand=false`。未指定 `window_hours` 且 T>112h 时 W 达到 336h 上限（14 天），结果 `window.capped_by_horizon=true` 并标注。
+- 同一组选中卫星按全区裁剪面积加权。每个 5 km 网格合并重叠及相接的有效时段。至少有一次访问且最长空档（含夜间与窗口首尾）≤ T 计入可重访面积。若全目录没有可按期访问的网格，优先覆盖能访问一次的区域。
+- `targets.revisit_hours` 为 T，`targets.area_pct` 和 `targets.temporal_coverage_pct` 为 null。完成计算的方案 `feasible=true`，即使部分覆盖。星数最优性用 `optimality` 表示，已证明最优为 `proven_optimal`，超时为 `time_limited`，求解器不可用时保留贪心方案并标记 `feasible_heuristic`。
+- `summary_cards` 中 `estimate=true`，`qualified_area_pct` 是可重访面积占比，`covered_area_pct` 是至少一次覆盖占比，`coverage_by_visit_pct[i]` 是至少覆盖 i+1 次（至少重访 i 次）的累计面积百分比，不限间隔。无覆盖时为 [0]。
 - 进度：`GET /plans/{job_id}` 的 `progress={stage,label,current,total,pct,elapsed_s,updated_at}`；阶段 `prepare/grid/opportunities/cloud/selection/metrics/playback/done`。机会阶段 `current/total` 是已传播卫星数；选星阶段 1/2、2/2。前端 1.2s 轮询，不提供 ETA。
 - AOI：只支持市/区县 adcode 或浙江省内 `POLYGON` WKT；自定义面积 >20,000 km² 返回 `aoi_too_large`，省级 AOI 也返回 `aoi_too_large`。
 - 载荷：只对光学开放；`sensor_types` 固定 `["optical"]`；`max_resolution_m` 只接受 1/2/5/10。目录 203 颗（全部 ≤10m 光学，含 3 颗 Sentinel-2、110 颗 PlanetScope Flock），可规划 203 颗；新增星按 `official/vendor/approx` 标 `confidence` 并保存 `source_url`，报告与目录可追溯。高光谱保留在星历，不参与本场景。
 - 云量：默认**不过滤**；`cloud_filter=true` 时按 AOI 内网格代表点取 Open-Meteo 逐小时 `cloud_cover`，逐网格剔除 >70% 的访问；取不到时不过滤并在 assumptions 说明。
 - 成像门限：非 SAR 最小仰角 ≥10°；光学另要求目标地面太阳高度 ≥10°（`RS_OPTICAL_SUN_MIN_DEG`，默认 10）；夜间/低仰角窗口不进入覆盖与选星。
-- 选星限时：贪心 ≤60s（`greedy_time_limit_s`），ILP ≤30s（`selection_time_limit_s`）；到点返回当前最好集合，`optimality=time_limited`。不可行时不允许返回“0 颗星、0%”，必须有最佳努力与全目录上限。
+- 选星限时：贪心 ≤60s（`greedy_time_limit_s`），ILP ≤30s（`selection_time_limit_s`）；到点返回当前最好集合，`optimality=time_limited`。
 - TLE 年龄按 `tle_record.epoch_utc` 实时计算并展示 `max_age_hours`；不再按 72h/7 天做降级或拒绝求解（`degraded`/`stale` 恒为 false）。
 - 任务状态在进程内；重启丢任务，报告文件保留；前端用 localStorage 的 job_id 恢复，404 时提示“任务已失效”。
 - 报告落盘：`reports/imaging-plan/revisit/<run_id>/{plan.json,report.html,meta.json}`；旧 task1~task5 目录保留；根上 `latest` 软链指向最近一份。
-- 报告首屏 KPI：最少卫星数 / 达标面积（最长重访 ≤ T · 目标 100%）/ 全目录上限 / 评估窗口；不再展示时间覆盖率与面积加权 MRT 作为主 KPI；不可行时标题写“未达标，全目录上限 X%”，并给出放宽分辨率的实测建议。
-- `GET /plans/history` 返回 `{ok, root, runs[], total, by_task}`；`runs` 按 `created_at` 倒序，字段沿用 `run_id/task/task_label/aoi_kind/area_name/window_start/window_end/sat_count/kpi/feasible/created_at/relative_report/relative_plan/has_report`；`revisit` 的 KPI 是「达标面积（≤T）」。
+- 报告显示选中星数、可重访和至少一次覆盖的面积占比，并逐档展示累计次数。
+- `GET /plans/history` 返回 `{ok, root, runs[], total, by_task}`；`runs` 按 `created_at` 倒序，字段沿用 `run_id/task/task_label/aoi_kind/area_name/window_start/window_end/sat_count/kpi/feasible/created_at/relative_report/relative_plan/has_report`；`revisit` 的 KPI 是「可重访面积」。
 
 ## 遥感解译 `/api/v1/interpret`
 
