@@ -45,7 +45,7 @@ REASON_LABELS = {
     "night_only": "仅夜间过境",
     "geometry_miss": "轨迹经过但视场未覆盖",
     "cloud_dropped": "访问被云量剔除",
-    "insufficient": "能力不足（达不到重访目标）",
+    "insufficient": "增量未纳入推荐方案",
     "redundant": "冗余（加入后无新增达标格）",
     "equivalent_tie": "等价解（与推荐解同星数同达标）",
     "alternate": "备选（可替换某颗入选星）",
@@ -268,15 +268,19 @@ def _classify(
             )
         return "geometry_miss", f"有 {elevation:g}° 过境，视场未覆盖网格"
     if standalone_ok or replaces:
-        tie_label = "与推荐解同星数、同达标（另一组最优解）" if tie else "替换后仍 100%"
+        tie_label = (
+            "与推荐解同星数、同可重访面积（另一组最优解）"
+            if tie
+            else "替换后仍达到推荐方案的可重访面积"
+        )
         if tie:
             return "equivalent_tie", tie_label
         return "alternate", tie_label
     if marginal_cells <= 0:
         return "redundant", "加入已选集合后达标格增量 0"
     if not target_met:
-        return "insufficient", f"加入已选集合可多覆盖 {marginal_cells} 格达标，但本次最佳努力方案未纳入"
-    return "insufficient", f"加入已选集合仅新增 {marginal_cells} 格达标，仍达不到目标"
+        return "insufficient", f"加入已选集合可多覆盖 {marginal_cells} 格可重访，但本次最佳努力方案未纳入"
+    return "insufficient", f"加入已选集合仅新增 {marginal_cells} 格可重访，未纳入推荐方案"
 
 
 def _verdict(reason: str) -> str:
@@ -322,9 +326,9 @@ def build_candidate_review(
     base = _evaluate(store, selected, mrt_target_s, min_simultaneous) if mrt_target_s else None
     base_cells = _qualified_count(base) if base is not None else 0
     base_pct = _qualified_pct(base) if base is not None else 0.0
-    # 目标面积对应的网格数：100% 即全部网格。
     total_cells = int(store.n_cells)
-    target_cells = int(round(total_cells * target_area_pct / 100.0))
+    # 没有全区达标线：以推荐方案的可重访面积为比较基准，判断能否等价替换。
+    target_area_pct = float(target_area_pct)
     sat_ids = {index: _sat_norad(sat) for index, sat in enumerate(store.satellites)}
     # 极端情况下 store 里的对象没有 NORAD 编号，用推荐解回填，保证 replaces 可读。
     for position, slot in enumerate(selected):
@@ -388,7 +392,7 @@ def build_candidate_review(
         unavailable = (unavailable_by_id or {}).get(norad)
         if mrt_target_s and not unavailable:
             alone = metrics_for((sat_index,))
-            standalone_ok = _qualified_count(alone) >= target_cells
+            standalone_ok = _qualified_pct(alone) >= target_area_pct - 1e-9
             if standalone_ok and sat_index not in selected_set and selected:
                 # 单星就达标时，任意包含它的组合都达标（覆盖对卫星集合单调），
                 # 因此它可以替换任何一个入选位次。
@@ -401,7 +405,7 @@ def build_candidate_review(
                 if not standalone_ok and access > 0 and len(selected) > 0:
                     for slot in selected:
                         combo = set(selected) - {slot} | {sat_index}
-                        if _qualified_count(metrics_for(combo)) >= target_cells:
+                        if _qualified_pct(metrics_for(combo)) >= target_area_pct - 1e-9:
                             replaces.append(str(sat_ids.get(slot, slot)))
                             break
         else:
@@ -514,10 +518,9 @@ def build_candidate_review(
             "groups": summary_groups,
         },
         "targets": {
-            "area_pct": round(float(target_area_pct), 2),
+            "area_pct": round(target_area_pct, 2),
             "qualified_area_pct": round(base_pct, 2),
             "total_cells": total_cells,
-            "target_cells": target_cells,
         },
         "ties": ties,
         "cloud": {

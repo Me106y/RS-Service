@@ -160,6 +160,15 @@ def test_plan_progress_is_exposed_while_running(monkeypatch) -> None:
     assert body["progress"]["pct"] == 100.0
 
 
+def test_legacy_revisit_operation_maps_to_task1() -> None:
+    from rs_service.plan_api import PlanCreate
+
+    legacy = PlanCreate(operation="revisit", aoi_code="330100").to_spec()
+    current = PlanCreate(operation="task1", aoi_code="330100").to_spec()
+    assert legacy.operation == current.operation == "revisit"
+    assert legacy.horizon_h == current.horizon_h == 144.0
+
+
 def test_revisit_window_is_three_t_and_capped() -> None:
     from rs_service.plan_api import PlanCreate
 
@@ -167,8 +176,8 @@ def test_revisit_window_is_three_t_and_capped() -> None:
     assert spec.operation == "revisit"
     assert spec.horizon_h == 144.0
     assert spec.mrt_target_minutes == 2880.0
-    assert spec.area_target_pct == 100.0
-    assert spec.fallback_area_target_pct == 100.0
+    assert spec.area_target_pct is None
+    assert spec.fallback_area_target_pct is None
     assert spec.allow_area_fallback is False
     assert spec.cloud_filter is False
 
@@ -193,7 +202,10 @@ def test_revisit_window_is_three_t_and_capped() -> None:
         PlanCreate(operation="task1", aoi_code="330100", window_hours=400)
 
 
-def test_plan_options_exposes_six_tasks() -> None:
+def test_plan_options_exposes_six_tasks(seeded_db, monkeypatch) -> None:
+    from rs_service.settings import settings
+
+    monkeypatch.setattr(settings, "database_url", seeded_db)
     client = TestClient(create_app())
     body = client.get("/api/v1/plan-options").json()
     assert [task["operation"] for task in body["tasks"]] == ["task1", "task2", "task3", "task4", "task5", "task6"]
@@ -202,6 +214,6 @@ def test_plan_options_exposes_six_tasks() -> None:
     assert body["revisit"]["default_hours"] == 48
     assert body["revisit"]["window_cap_hours"] == 336
     assert body["revisit"]["window_user_settable"] is True
-    assert body["revisit"]["area_target_pct"] == 100
+    assert body["revisit"]["area_target_pct"] is None
     assert body["aoi_limits"]["max_area_km2"] == 20000
     assert all(item["level"] != "province" for item in body["aoi"])

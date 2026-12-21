@@ -256,6 +256,16 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
 .buy:hover{filter:brightness(1.06)}
 .buy.bought{background:transparent;color:var(--muted);border:1px solid var(--line);box-shadow:none}
 .buy.bought:hover{filter:none;border-color:var(--muted)}
+.strip.revisit-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media screen and (max-width:640px){
+  section>table,details>table{display:block;max-width:100%;overflow-x:auto}
+  .strip.revisit-strip{grid-template-columns:1fr}
+}
+.visit-bars{margin:24px 0}
+.visit-bars>div{display:grid;grid-template-columns:9em minmax(0,1fr) 5.5em;gap:8px;align-items:center;font-size:15px;margin:8px 0;break-inside:avoid}
+.visit-bars i,.visit-bars b{display:block;background:var(--rule);border-radius:5px;height:9px}
+.visit-bars b{background:var(--cyan);print-color-adjust:exact}
+.visit-bars span:last-child{text-align:right;font-variant-numeric:tabular-nums}
 </style></head><body>
 <div class="top-actions">
   <button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false" aria-label="切换为浅色主题" title="切换为浅色主题">
@@ -290,13 +300,28 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
 
 <main>
   <h1>{{ headline|safe }}</h1>
+  {% if not is_revisit %}
   <div class="strip">
     <div><div class="lab">选中卫星</div><div class="val">{{ sat_count }}</div></div>
     <div><div class="lab">{{ target_label }}</div><div class="val amber">{{ target_value }}<small>{{ target_unit }}</small></div></div>
     {% if budget_label %}<div><div class="lab">{{ budget_label }}</div><div class="val">{{ budget_value }}</div></div>{% endif %}
     {% if show_temporal %}<div><div class="lab">时间覆盖率</div><div class="val">{{ "%.2f"|format(cards.city_mean_temporal_coverage_pct or 0) }}<small>%</small></div></div>{% endif %}
   </div>
+  {% endif %}
 
+  {% if is_revisit %}
+  <div class="visit-bars">
+    <strong>重访次数分布 · 面积占比估算</strong>
+    <p class="fine">首次覆盖后每次独立访问计一次重访。各档包含更高次数的面积，不能相加。档位按评估窗口 ÷ 重访间隔向下取整封顶{% if revisit_cap is not none %}（当前最多 {{ revisit_cap }} 次重访）{% endif %}，超出部分并入最高档。</p>
+    {% for pct in cards.coverage_by_visit_pct or [] %}
+    {% if loop.index0 != 1 %}
+    <div><span>{% if loop.first %}至少覆盖 1 次{% else %}至少重访 {{ loop.index0 }} 次{% endif %}</span>
+      <i><b style="width:{{ pct }}%"></b></i><span>{{ coverage_label(pct)|e }}%</span></div>
+    {% endif %}
+    {% else %}—{% endfor %}
+    {% if cards.coverage_by_visit_pct and cards.coverage_by_visit_pct|length == 1 %}<p>没有重复访问</p>{% endif %}
+  </div>
+  {% endif %}
   <div class="context">
     <div><span class="k">目标区域</span><span class="v">{{ city_name }}<small>{{ "%.0f"|format(city_area) }} km²</small></span></div>
     <div><span class="k">任务</span><span class="v">{{ operation_label }}</span></div>
@@ -325,7 +350,7 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
 
   <section id="cover">
     <h2>访问覆盖</h2>
-    <p class="lede">每个点是一个裁剪网格单元；颜色表示这次访问覆盖该网格的卫星。{% if access_count %}本窗口共 <b>{{ access_count }}</b> 次访问；每次访问由若干卫星的过境共同拼成一次完整覆盖，下方每张图对应一次访问。{% else %}拖动时间轴查看覆盖累积，点按播放按 {{ speed_label }} 推进。{% endif %}</p>
+    <p class="lede">每个点是一个裁剪网格单元；颜色表示这次访问覆盖该网格的卫星。{% if access_count %}本窗口共 <b>{{ access_count }}</b> 次访问；地图按过境分组展示，组数与单格重访次数无关，下方每张图对应一次访问。{% else %}拖动时间轴查看覆盖累积，点按播放按 {{ speed_label }} 推进。{% endif %}</p>
     <div class="mapwrap">
       {% if access_count %}
       <div class="access-head"><strong>共 {{ access_count }} 次访问</strong><span>一次访问可由多颗卫星拼成；颜色表示该次覆盖该网格的卫星。</span></div>
@@ -374,12 +399,12 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
 
   <section id="purchase">
     <h2>推荐计划</h2>
-    <p class="lede">求解状态 <b>{{ optimality }}</b>；可行性 <b>{{ "是" if feasible else "否" }}</b>。{% if access_count %}下表是窗口内的每次访问，以及对目标区域的覆盖率；一次访问可由多颗卫星拼成。{% else %}下表是选中卫星在本窗口内的过境窗口。{% endif %}</p>
+    <p class="lede">求解状态 <b>{{ optimality }}</b>{% if not is_revisit %}；可行性 <b>{{ "是" if feasible else "否" }}</b>{% endif %}。{% if access_count %}下表是窗口内的每次访问，以及对目标区域的覆盖率；一次访问可由多颗卫星拼成。{% else %}下表是选中卫星在本窗口内的过境窗口。{% endif %}</p>
     {% if access_count %}
     <table><thead><tr><th class="num">访问</th><th>时间</th><th>卫星</th><th class="num">对目标区域覆盖率</th><th class="num">累计成像</th></tr></thead><tbody>
     {% for a in accesses %}<tr><td class="num">#{{ a.index }}</td><td class="mono">{{ a.start_label }}–{{ a.end_label }}</td><td>{% for sat in a.satellites %}{{ sat.name }}{% if not loop.last %}、{% endif %}{% endfor %}</td><td class="num">{{ "%.1f"|format(a.coverage_pct) }}%</td><td class="num">{{ "%.1f"|format(a.duration_minutes) }} min</td></tr>{% endfor %}
     </tbody></table>
-    <p class="fine">对目标区域覆盖率 = 这次访问覆盖的网格数 ÷ 目标区域全部网格数；成功方案每次访问都应为 100%，不足 100% 说明该次访问的并集仍缺网格。</p>
+    <p class="fine">对目标区域覆盖率 = 这次访问覆盖的网格数 ÷ 目标区域全部网格数。首屏面积占比按网格实际面积加权。</p>
     {% else %}
     <table><thead><tr><th>卫星</th><th>开始</th><th>结束</th><th class="num">时长</th></tr></thead><tbody>
     {% for p in passes %}<tr><td>{{ p.satellite }}{% if p.segment_count > 1 %}<span class="seg">第 {{ p.segment_index }}/{{ p.segment_count }} 段</span>{% endif %}</td><td class="mono">{{ p.start_label }}</td><td class="mono">{{ p.end_label }}</td><td class="num">{{ "%.1f"|format(p.duration_minutes) }} min</td></tr>{% endfor %}
@@ -405,7 +430,7 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
     <details class="review-group">
       <summary><strong>{{ g.label }}</strong><span>{{ g.count }} 颗</span></summary>
       <table class="review-table"><thead><tr>
-        <th>卫星</th><th>类别·分辨率·幅宽</th><th class="num">覆盖格</th><th class="num">访问</th><th>单星达标</th><th class="num">增量</th><th>云量 剔/保/无</th><th>结论</th><th>依据</th>
+        <th>卫星</th><th>类别·分辨率·幅宽</th><th class="num">覆盖格</th><th class="num">访问</th><th class="num">单星可重访</th><th class="num">增量</th><th>云量 剔/保/无</th><th>结论</th><th>依据</th>
       </tr></thead><tbody>
       {% for r in g.rows %}
       <tr>
@@ -413,7 +438,7 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
         <td>{{ r.sensor_class or "—" }}{% if r.resolution_m %} · {{ r.resolution_m }} m{% endif %}{% if r.swath_km %} · {{ r.swath_km }} km{% endif %}</td>
         <td class="num">{{ r.covered_cells }} <small>{{ r.covered_pct }}%</small></td>
         <td class="num">{{ r.access_count }}</td>
-        <td>{% if r.standalone_qualified_pct is none %}—{% elif r.standalone_ok %}是{% else %}否{% endif %}</td>
+        <td class="num">{% if r.standalone_qualified_pct is none %}—{% else %}{{ r.standalone_qualified_pct }}%{% endif %}</td>
         <td class="num">{% if r.marginal_cells is none %}—{% else %}{{ r.marginal_cells }}{% endif %}</td>
         <td>{% if r.cloud %}{{ r.cloud.dropped }}/{{ r.cloud.clear }}/{{ r.cloud.no_data }}{% else %}—{% endif %}</td>
         <td><span class="tag">{{ r.verdict_label }}</span></td>

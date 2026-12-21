@@ -44,7 +44,7 @@ TASKS: tuple[dict[str, Any], ...] = (
         "required": ["revisit_hours"],
         "advanced": ["window_hours"],
         "defaults": {"revisit_hours": 48},
-        "description": "给定区域与重访时间 T（48–168h，默认 48），求最少卫星；窗口自动取 min(3T, 336h)，面积目标固定 100%。",
+        "description": "给定区域与重访时间 T（48–168h，默认 48），优先扩大可重访面积，再减少卫星数量。",
     },
     {
         "operation": "task2",
@@ -136,12 +136,12 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
 class PlanCreate(BaseModel):
     """六个任务的统一入参；由 ``operation`` 分派到引擎的历史实现。"""
 
-    operation: Literal["task1", "task2", "task3", "task4", "task5", "task6"]
+    operation: Literal["task1", "task2", "task3", "task4", "task5", "task6", "revisit"]
     aoi_code: str | None = None
     aoi_wkt: str | None = None
     start_utc: datetime | None = None
     revisit_hours: int = Field(default=48, ge=48, le=168)
-    window_hours: int | None = Field(default=None, ge=24, le=336)
+    window_hours: int | None = Field(default=None, ge=48, le=336)
     hours: int = Field(default=72, ge=24, le=336)
     area_target_pct: float | None = Field(default=None, gt=0, le=100)
     fallback_area_target_pct: float | None = Field(default=None, gt=0, le=100)
@@ -167,6 +167,9 @@ class PlanCreate(BaseModel):
 
     @property
     def engine_operation(self) -> str:
+        if self.operation == "revisit":
+            # v2.0.0 旧前端仍发 revisit；后端兼容归一到 task1。
+            return "revisit"
         return ENGINE_OPERATIONS[self.operation]
 
     def to_spec(self) -> PlanSpec:
@@ -205,8 +208,6 @@ class PlanCreate(BaseModel):
                 temporal_coverage_target_pct=None,
                 mrt_target_minutes=float(self.revisit_hours) * 60.0,
                 n_budget=None,
-                area_target_pct=100.0,
-                fallback_area_target_pct=100.0,
                 allow_area_fallback=False,
                 exact_budget=None,
                 **common,
@@ -239,6 +240,7 @@ class PlanCreate(BaseModel):
             fallback_area_target_pct=fallback,
             allow_area_fallback=True,
             exact_budget=exact_budget,
+            mrt_area_quantile_pct=float(self.mrt_area_quantile_pct),
             **common,
         )
 
@@ -430,7 +432,7 @@ def plan_options() -> dict[str, Any]:
             "window_cap_hours": 336,
             "window_rule": "min(3T, 336)，可被 window_hours 覆盖",
             "window_user_settable": True,
-            "area_target_pct": 100,
+            "area_target_pct": None,
             "cloud_filter_default": False,
         },
         "sensor_types": [
@@ -465,10 +467,11 @@ def plan_options() -> dict[str, Any]:
 
 @router.post("/plans", status_code=status.HTTP_202_ACCEPTED)
 def create_plan(payload: PlanCreate) -> dict[str, Any]:
+    task = "task1" if payload.operation == "revisit" else payload.operation
     job = JOBS.create(
         payload.to_spec(),
-        task=payload.operation,
-        label=TASK_LABELS.get(payload.operation, ""),
+        task=task,
+        label=TASK_LABELS.get(task, ""),
     )
     return {
         "ok": True,

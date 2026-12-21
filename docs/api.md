@@ -37,43 +37,45 @@ curl -s http://127.0.0.1:8766/api/v1/satellites/40118
 
 ## 成图规划 `/api/v1/plans`
 
-六个任务共用同一套目录、AOI 与窗口：`task1` 区域重访（原 `revisit`），`task2`..`task6` 是恢复的历史五任务。对外统一编号 task1..task6，引擎内部仍复用 `revisit`/`task1`..`task5` 的历史实现（映射见 `plan_api.py` 的 `ENGINE_OPERATIONS`）。
+六个任务共用同一套目录、AOI 与窗口：`task1` 区域重访（原 `revisit`），`task2`..`task6` 是恢复的历史五任务。对外统一编号 task1..task6，引擎内部仍复用 `revisit`/`task1`..`task5` 的历史实现（映射见 `plan_api.py` 的 `ENGINE_OPERATIONS`）。旧报告仍可读。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/plan-options` | 六个任务的 label/required/advanced/defaults、AOI（市/区县）、可规划数量、TLE 状态 |
 | POST | `/plans` | `{operation:"task1".."task6", aoi_code|aoi_wkt, start_utc?, max_resolution_m?, cloud_filter?, ...任务字段}`；返回 202 + `job_id` |
 | GET | `/plans/{job_id}` | `queued` / `running` / `completed` / `failed` + `progress` + 结果或错误 |
-| POST | `/plans/{job_id}/report` | 用已完成结果渲染五节 HTML，落 `reports/imaging-plan/<task1..task6>/<job_id>/` |
+| POST | `/plans/{job_id}/report` | 用已完成结果渲染报告，落 `reports/imaging-plan/<task1..task6>/<job_id>/` |
 | GET | `/plans/{job_id}/report` | 报告 HTML 本体（按 `run_id` 扫任务子目录） |
-| GET | `/plans/history` | 历史报告扁平列表（只读 `meta.json`）；新 run `task="task1".."task6"` |
+| GET | `/plans/history` | 历史报告扁平列表（只读 `meta.json`）；新 run `task="task1".."task6"`，旧 run 保留 |
 
 任务表（`required` 为必填，其余为 advanced；`hours` 是 24–336h 的评估窗口）：
 
 | operation | 名称 | 必填 | 可选 | 首屏 KPI |
 | --- | --- | --- | --- | --- |
-| task1 | 区域重访 | `revisit_hours` | `window_hours` | 达标面积（最长重访 ≤ T） |
+| task1 | 区域重访 | `revisit_hours` | `window_hours` | 重访次数分布（不展示旧两项 KPI） |
 | task2 | 最少星达到覆盖率 | — | `area_target_pct`、`fallback_area_target_pct`、`hours`、`auto_expand` | 达标面积（目标 X%） |
 | task3 | 最少星达到重访 | `mrt_target_minutes` | `hours` | 达标面积（最长重访 ≤ T） |
 | task4 | 给定星数最大化覆盖面积 | `n_budget` | `hours`、`exact_budget` | 覆盖面积 |
 | task5 | 给定星数最小化面积分位 MRT | `n_budget` | `area_target_pct`、`mrt_area_quantile_pct`、`exact_budget`、`hours` | X% 面积分位 MRT |
 | task6 | 给定星数最小化 ART | `n_budget` | `hours` | 面积加权 ART |
 
-- 口径：默认 `W = min(3T, 336h)`；T 为整数，范围 48–168，默认 48。可选 `window_hours`（48–336）覆盖默认窗口，此时 `window.window_rule="user"`。面积目标固定 100，`allow_area_fallback=false`；`auto_expand=false`。未指定 `window_hours` 且 T>112h 时 W 达到 336h 上限（14 天），结果 `window.capped_by_horizon=true` 并标注。
-- 判定：每个 5 km 网格代表点的最长重访间隔（**含夜间与窗口首尾空档**）≤ T；全部网格达标才算可行。`summary_cards.qualified_area_pct` 是达标面积；`summary_cards.ceiling_area_pct` 是全部候选星一起算的“全目录上限”，不可行时用来区分“目录不够”与“算法没找到”。
-- 结果字段：`candidate_review` 是逐颗候选的解释清单（见下）；`targets.revisit_hours`、`targets.area_pct=100`、`targets.temporal_coverage_pct=null`；`window.window_rule="3T"`、`window.used_horizon_h`、`window.capped_by_tle`；`optimality ∈ proven_optimal|time_limited|infeasible_heuristic`；`suggestion` 仅在不可行且 ≤10m 时给出“放宽到 ≤1km 可 100%”的结构化建议（不自动切换）。
+- 兼容：v2.0.0 旧前端仍可提交 `operation="revisit"`，后端归一到 `task1` 并落 `task1` 目录；新调用只使用 `task1`..`task6`。
+- `task1` 口径：默认 `W = min(3T, 336h)`；T 为整数，范围 48–168，默认 48。可选 `window_hours`（48–336）覆盖默认窗口，此时 `window.window_rule="user"`。无全区达标线，`allow_area_fallback=false`；`auto_expand=false`。未指定 `window_hours` 且 T>112h 时 W 达到 336h 上限（14 天），结果 `window.capped_by_horizon=true` 并标注。
+- 同一组选中卫星按全区裁剪面积加权。每个 5 km 网格合并重叠及相接的有效时段。至少有一次访问且最长空档（含夜间与窗口首尾）≤ T 计入可重访面积。若全目录没有可按期访问的网格，优先覆盖能访问一次的区域。
+- `task1` 的 `targets.revisit_hours` 为 T，`targets.area_pct` 和 `targets.temporal_coverage_pct` 为 null。完成计算的方案 `feasible=true`，即使部分覆盖。星数最优性用 `optimality` 表示，已证明最优为 `proven_optimal`，超时为 `time_limited`，求解器不可用时保留贪心方案并标记 `feasible_heuristic`。
+- `task1` 的 `summary_cards` 中 `estimate=true`，`qualified_area_pct` 是可重访面积占比，`covered_area_pct` 是至少一次覆盖占比，`coverage_by_visit_pct[i]` 是至少覆盖 i+1 次（至少重访 i 次）的累计面积百分比；次数档位按 `⌊W/T⌋` 次重访封顶（长度最多为 `⌊W/T⌋+1`），超出最高档的次数并入最高档，无覆盖时为 [0]。报告与结果页不单列“至少重访 1 次”（`i=1`）这一档，从“至少重访 2 次”起展示。两项面积 KPI 仍供选星与历史列表使用，报告与结果页不展示。
 - 进度：`GET /plans/{job_id}` 的 `progress={stage,label,current,total,pct,elapsed_s,updated_at}`；阶段 `prepare/grid/opportunities/cloud/selection/metrics/playback/done`。机会阶段 `current/total` 是已传播卫星数；选星阶段 1/2、2/2。前端 1.2s 轮询，不提供 ETA。
 - AOI：只支持市/区县 adcode 或浙江省内 `POLYGON` WKT；自定义面积 >20,000 km² 返回 `aoi_too_large`，省级 AOI 也返回 `aoi_too_large`。
-- 载荷：只对光学开放；`sensor_types` 固定 `["optical"]`；`max_resolution_m` 只接受 1/2/5/10。目录 203 颗（全部 ≤10m 光学，含 3 颗 Sentinel-2、110 颗 PlanetScope Flock），可规划 203 颗；新增星按 `official/vendor/approx` 标 `confidence` 并保存 `source_url`，报告与目录可追溯。高光谱保留在星历，不参与本场景。
+- 载荷：只对光学开放；`sensor_types` 固定 `["optical"]`；`max_resolution_m` 只接受 1/2/5/10。目录 203 颗（全部 ≤10m 光学，含 3 颗 Sentinel-2、110 颗 PlanetScope Flock），可规划 203 颗；新增星按 `official/vendor/approx` 标 `confidence` 并保存 `source_url`，报告与目录可追溯。高光谱保留在星历，不参与成图选星。
 - 云量：默认**不过滤**；`cloud_filter=true` 时按 AOI 内网格代表点取 Open-Meteo 逐小时 `cloud_cover`，逐网格剔除 >70% 的访问；取不到时不过滤并在 assumptions 说明。请求按窗口起点带 `past_days`（≤92 天）/ `forecast_days`（≤16 天），窗口超出数据范围的小时按"无云量数据"处理，不剔除但标明。过滤结果 `cloud.per_sat={sat_index:{dropped,clear,no_data}}` 逐星三态计数。
 - 成像门限：非 SAR 最小仰角 ≥10°；光学另要求目标地面太阳高度 ≥10°（`RS_OPTICAL_SUN_MIN_DEG`，默认 10）；夜间/低仰角窗口不进入覆盖与选星。
-- 选星限时：贪心 ≤60s（`greedy_time_limit_s`），ILP ≤30s（`selection_time_limit_s`）；到点返回当前最好集合，`optimality=time_limited`。不可行时不允许返回“0 颗星、0%”，必须有最佳努力与全目录上限。
+- 选星限时：贪心 ≤60s（`greedy_time_limit_s`），ILP ≤30s（`selection_time_limit_s`）；到点返回当前最好集合，`optimality=time_limited`。
 - TLE 年龄按 `tle_record.epoch_utc` 实时计算并展示 `max_age_hours`；不再按 72h/7 天做降级或拒绝求解（`degraded`/`stale` 恒为 false）。
 - 任务状态在进程内；重启丢任务，报告文件保留；前端用 localStorage 的 job_id 恢复，404 时提示“任务已失效”。
-- 报告落盘：`reports/imaging-plan/<task1..task6>/<run_id>/{plan.json,report.html,meta.json}`；根上 `latest` 软链指向最近一份。
-- 报告首屏 KPI：最少卫星数 / 达标面积（最长重访 ≤ T · 目标 100%）；不再展示全目录上限、评估窗口、时间覆盖率与面积加权 MRT；不可行时标题写“未达标，最好方案覆盖 X%”，并给出放宽分辨率的实测建议。目录计数只允许出现在第 04 节。
-- `candidate_review`：`{generated_by, degraded, catalog_total, summary:{selected,candidate,excluded,groups[]}, targets, ties:{greedy_only,ilp_only,shared_count}, cloud:{filtered,dropped_windows,no_data_pct}, method_notes[], rows[]}`。闭环 `catalog_total = selected + candidate + excluded`；每行 `{sat_id,name,sensor_class,resolution_m,swath_km,covered_cells,covered_pct,access_count,standalone_qualified_pct,marginal_cells,cloud{...},verdict,reason,reason_label,evidence,replaces[]}`。`verdict ∈ selected|candidate|excluded`；主原因唯一，优先级 `data_unavailable > no_track > elevation_below_threshold > night_only > geometry_miss > cloud_dropped > insufficient > redundant > equivalent_tie > alternate > selected`。备选用覆盖并集重算（替换某颗入选星后仍 100%），不重跑 ILP；解释段不改 `selected_sat_ids/feasible/optimality`，300 s 防呆、超时置 `degraded=true` 并降级为 `not_evaluated`。
-- `GET /plans/history` 返回 `{ok, root, runs[], total, by_task}`；`runs` 按 `created_at` 倒序，字段沿用 `run_id/task/task_label/aoi_kind/area_name/window_start/window_end/sat_count/kpi/feasible/created_at/relative_report/relative_plan/has_report`；`task1` 的 KPI 是「达标面积（≤T）」，其余任务按上表。
+- 报告落盘：`reports/imaging-plan/<task1..task6>/<run_id>/{plan.json,report.html,meta.json}`；旧 task1~task5 目录保留；根上 `latest` 软链指向最近一份。
+- `task1` 报告显示选中星数，并逐档展示重访次数分布；不再显示可重访、至少一次覆盖两项 KPI。结果含 `candidate_review` 时增加第 04 节「候选与排除」：目录计数只允许出现在该节；按原因分组、默认折叠，PDF 只印分组计数与前 5 颗。
+- `candidate_review`：`{generated_by, degraded, catalog_total, summary:{selected,candidate,excluded,groups[]}, targets:{area_pct,qualified_area_pct,total_cells}, ties:{greedy_only,ilp_only,shared_count}, cloud:{filtered,dropped_windows,no_data_pct}, method_notes[], rows[]}`。`targets.area_pct` 是推荐方案的可重访面积，用作替换比较基准（不是硬目标）。闭环 `catalog_total = selected + candidate + excluded`；每行 `{sat_id,name,sensor_class,resolution_m,swath_km,covered_cells,covered_pct,access_count,standalone_qualified_pct,marginal_cells,cloud{...},verdict,reason,reason_label,evidence,replaces[]}`。`verdict ∈ selected|candidate|excluded`；主原因唯一，优先级 `data_unavailable > no_track > elevation_below_threshold > night_only > geometry_miss > cloud_dropped > insufficient > redundant > equivalent_tie > alternate > selected`。备选用覆盖并集重算（替换某颗入选星后仍达到推荐方案的可重访面积），不重跑 ILP；解释段不改 `selected_sat_ids/feasible/optimality`，300 s 防呆、超时置 `degraded=true` 并降级为 `not_evaluated`。
+- `GET /plans/history` 返回 `{ok, root, runs[], total, by_task}`；`runs` 按 `created_at` 倒序，字段沿用 `run_id/task/task_label/aoi_kind/area_name/window_start/window_end/sat_count/kpi/feasible/created_at/relative_report/relative_plan/has_report`；`task1` 的 KPI 是「可重访面积」，`task2`..`task6` 按上表。
 
 ## 遥感解译 `/api/v1/interpret`
 

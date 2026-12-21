@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from rs_service.db.models import DataSource, Satellite, TleCurrent, TleRecord
+from rs_service.db.models import Satellite, TleCurrent, TleRecord
 from rs_service.db.seed import ensure_source
 from rs_service.db.session import session_scope
 from rs_service.sync.parser import parse_omm
