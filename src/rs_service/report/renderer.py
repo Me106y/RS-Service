@@ -181,9 +181,11 @@ def _notes(result: dict[str, Any]) -> list[str]:
         minutes = _task2_mrt_target_min(result)
         cards = result.get("summary_cards") or {}
         achieved = float(cards.get("qualified_area_pct") or 0.0)
+        visits = targets.get("min_visits")
+        condition = f"独立访问至少 {visits} 次且" if visits else ""
         notes.append(
-            "达标面积：单格最长重访间隔（含夜间与窗口首尾空档）≤ "
-            f"{_duration_label(minutes)} 的面积占比；覆盖率按全天统计，不只算过境时刻。"
+            f"达标面积按裁剪面积加权统计。达标网格{condition}最长空档不超过 "
+            f"{_duration_label(minutes)}，空档包括夜间和窗口首尾。"
         )
         if achieved == 0.0:
             notes.append(
@@ -409,6 +411,7 @@ def render_report(result: dict[str, Any], run_id: str | None = None) -> str:
         generated_at=datetime.now(BJ).strftime("%Y-%m-%d %H:%M"),
         headline=headline,
         coverage_label=_coverage_label,
+        min_visits=targets.get("min_visits"),
         operation_label=label,
         city_name=city.get("name") or "—",
         city_area=float(city.get("area_km2") or 0.0),
@@ -578,6 +581,8 @@ def build_kpi(key: str, result: dict[str, Any]) -> dict[str, Any]:
             if target is not None
             else "达标面积（最长重访 ≤ T）"
         )
+        if targets.get("min_visits"):
+            label = label.replace("（", f"（访问 ≥ {targets['min_visits']} 次，", 1)
         return {
             "key": "qualified_area_pct",
             "label": label,

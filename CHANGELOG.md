@@ -2,6 +2,12 @@
 
 RS-Service 的用户可见变化。版本规则见 [VERSIONING.md](https://github.com/Me106y/SIRIAgent/blob/main/docs/VERSIONING.md)。
 
+## [2.7.0] - 2026-12-21
+
+### Changed
+
+- Task3 选星和报告仅将至少有两次独立访问且最长空档符合上限的网格计入达标面积。单次过境、重叠和相接时段均不能单独构成重访。
+
 ## [2.6.1] - 2026-12-21
 
 ### Fixed

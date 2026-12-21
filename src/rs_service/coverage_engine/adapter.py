@@ -1093,6 +1093,8 @@ def _run_once(
             def _capture(store: Any) -> Any:
                 if spec.cloud_filter:
                     store = _apply_cloud(store, spec, cloud_stats)
+                if spec.operation == "task2":  # 对外 Task3
+                    store = replace(store, require_revisit=True)
                 captured["store"] = store
                 return store
 
@@ -1124,12 +1126,15 @@ def _run_once(
         finally:
             shutil.rmtree(root, ignore_errors=True)
     _annotate_result(result, candidates, blocked, cloud_stats, tle_info)
-    if spec.operation == "revisit":
-        result["summary_cards"].update(captured["coverage"])
+    if spec.operation == "task2":
+        result["targets"]["min_visits"] = 2
+    if spec.operation in {"revisit", "task2"}:
         result["summary_cards"]["estimate"] = True
         result["accuracy_note"] = (
             "覆盖和重访为估算值。SGP4 低轨误差约 1 km/天，过境时间约 ±1 分钟，足迹边缘约 ±2–5 km。"
         )
+    if spec.operation == "revisit":
+        result["summary_cards"].update(captured["coverage"])
         result["input_summary"]["operation"] = "revisit"
     if progress is not None:
         progress("playback", "回放与报告数据", None, None)

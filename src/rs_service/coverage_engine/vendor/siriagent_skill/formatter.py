@@ -229,6 +229,7 @@ def build_quality_map(store: OpportunityStore, metrics: RegionalMetricsResult) -
                     "temporal_coverage_pct": round(float(metric.temporal_coverage_pct), 6),
                     "mrt_s": round(float(metric.mrt_s), 3),
                     "art_s": round(float(metric.art_s), 3),
+                    "visit_count": metric.merged_coverage_window_count,
                     "qualified": bool(metric.qualified),
                 },
                 "geometry": feature["geometry"],

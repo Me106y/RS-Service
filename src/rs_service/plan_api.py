@@ -69,7 +69,7 @@ TASKS: tuple[dict[str, Any], ...] = (
         "required": ["mrt_target_minutes"],
         "advanced": ["hours"],
         "defaults": {"mrt_target_minutes": 2880, "hours": 72},
-        "description": "给定最长重访上限（默认 48h），求最少需要几颗星。",
+        "description": "每格至少独立访问两次，且最长空档不超过上限（默认 48 小时），求达到目标面积所需的最少卫星数。",
     },
     {
         "operation": "task4",
