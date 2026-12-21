@@ -64,6 +64,9 @@ class OpportunityStore:
     windows: dict[tuple[int, int], tuple[AccessWindow, ...]] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
 
+    # 仅在本次 Task3 请求的浅拷贝上启用，避免影响共享机会缓存。
+    require_revisit: bool = False
+
     @property
     def n_satellites(self) -> int:
         return len(self.satellites)

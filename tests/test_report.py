@@ -333,6 +333,10 @@ def test_task2_report_uses_hours_for_long_targets() -> None:
     result["selection"] = {"strict_result": {"mrt_target_s": 2880 * 60.0}}
     html = render_report(result, "run-task2-ok")
     assert "达标面积（最长重访 ≤ 48 h · 面积 90%）" in html
+    assert "至少独立访问" not in html
+    result["targets"]["min_visits"] = 2
+    html = render_report(result, "run-task3-revisit")
+    assert "至少独立访问 2 次" in html and "重叠或相接" in html
     assert "必然为 0.0%" not in html
 
 

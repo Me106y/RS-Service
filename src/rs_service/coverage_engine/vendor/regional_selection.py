@@ -697,6 +697,36 @@ def greedy_select_mrt(
     )
 
 
+def _require_two_visits(problem, pulp, store, x, z):
+    """按真实窗口起点计数。仅当此前没有已选窗口延伸至该起点时才能另计一次。"""
+    by_cell = [[] for _ in range(store.n_cells)]
+    for (sat, cell), windows in store.windows.items():
+        for window in windows:
+            start = max(store.start_utc, window.start_utc)
+            end = min(store.end_utc, window.end_utc)
+            if start < end:
+                by_cell[cell].append((start, end, sat))
+
+    before = len(problem.constraints)
+    for cell, intervals in enumerate(by_cell):
+        active = {}
+        starts = []
+        for i, (start, end, sat) in enumerate(sorted(intervals)):
+            active = {s: t for s, t in active.items() if t >= start}
+            if not active:
+                starts.append(x[sat])
+            elif sat not in active:
+                # 只需上界。两个起点之和受下界约束，不会把相接或重叠的窗口多算。
+                count = pulp.LpVariable(f"visit_{cell}_{i}", lowBound=0, upBound=1)
+                problem += count <= x[sat]
+                for other in active:
+                    problem += count <= 1 - x[other]
+                starts.append(count)
+            active[sat] = max(end, active.get(sat, end))
+        problem += pulp.lpSum(starts) >= 2 * (z[cell] if z else 1)
+    return len(problem.constraints) - before
+
+
 def ilp_select_mrt(
     store: OpportunityStore,
     *,
@@ -774,6 +804,8 @@ def ilp_select_mrt(
 
     constraint_count = 0
     impossible_strict = False
+    if store.require_revisit and min_simultaneous == 1:
+        constraint_count += _require_two_visits(problem, pulp, store, x, z)
     if min_simultaneous == 1:
         if strict:
             sets_to_add = grouped_constraints[0] if grouped_constraints else []

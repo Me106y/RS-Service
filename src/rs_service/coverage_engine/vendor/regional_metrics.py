@@ -317,6 +317,7 @@ def compute_regional_metrics(
             qualified = (
                 (temporal_target is None or q_pct >= temporal_target)
                 and (mrt_target is None or mrt_s <= mrt_target)
+                and (not store.require_revisit or len(covered) >= 2)
                 and (art_target is None or art_s <= art_target)
             )
         grid_metrics.append(

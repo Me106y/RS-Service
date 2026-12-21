@@ -86,3 +86,56 @@ def test_missing_solver_keeps_greedy_solution(monkeypatch):
 
     monkeypatch.setattr(revisit.pulp.LpProblem, "solve", unavailable)
     assert revisit._minimize({frozenset({0, 1})}, 60, 30) == ((0,), "feasible_heuristic")
+
+
+def test_task3_requires_two_distinct_visits_and_bounded_gaps():
+    from dataclasses import replace
+
+    import regional_selection as selection
+
+    store = sample()
+    store.end_utc = store.start_utc + timedelta(hours=72)
+    window = store.windows[0, 0][0]
+
+    def visit(hour, sat=0):
+        start = store.start_utc + timedelta(hours=hour)
+        return replace(window, sat_index=sat, start_utc=start, end_utc=start + timedelta(hours=1))
+
+    store.windows = {(0, 0): (visit(30),)}
+    # 其他任务仍可按单纯的最长空档评估。
+    assert selection._evaluate(store, [0], 48 * 3600).city.qualified_area_pct == 65
+    store.require_revisit = True
+    for visits in [(), (visit(30),), (visit(30), visit(30.5)), (visit(30), visit(31)),
+                   (visit(1), visit(60)), (visit(50), visit(65)), (visit(1), visit(10))]:
+        store.windows = {(0, 0): visits}
+        assert selection._evaluate(store, [0], 48 * 3600).city.qualified_area_pct == 0
+    store.windows = {(0, 0): (visit(10), visit(59))}
+    assert selection._evaluate(store, [0], 48 * 3600).city.qualified_area_pct == 65
+
+
+def test_task3_solvers_need_separate_passes_not_separate_satellites(monkeypatch):
+    import shutil
+    from dataclasses import replace
+
+    import pulp
+    import regional_selection as selection
+
+    if shutil.which("cbc"):
+        monkeypatch.setattr(pulp.PULP_CBC_CMD, "pulp_cbc_path", shutil.which("cbc"))
+    store = sample()
+    store.require_revisit = True
+    store.decision_step_s = 3600
+    store.end_utc = store.start_utc + timedelta(hours=72)
+    first = store.windows[0, 0][0]
+    second = replace(first, start_utc=first.start_utc + timedelta(hours=30),
+                     end_utc=first.end_utc + timedelta(hours=30))
+    for solve in (selection.greedy_select_mrt, selection.ilp_select_mrt):
+        params = dict(mrt_target_s=48 * 3600, area_target_pct=65)
+        store.windows = {(0, 0): (second,), (1, 0): (replace(second, sat_index=1),)}
+        assert not solve(store, **params).feasible
+        store.windows[1, 0] = (replace(first, sat_index=1),)
+        result = solve(store, **params)
+        assert result.feasible and len(result.selected_sat_indices) == 2
+        store.windows = {(0, 0): (first, second)}
+        result = solve(store, **params)
+        assert result.feasible and result.selected_sat_indices == (0,)

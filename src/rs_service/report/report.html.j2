@@ -300,6 +300,9 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
 
 <main>
   <h1>{{ headline|safe }}</h1>
+  {% if min_visits %}
+  <p class="lede">每个网格至少独立访问 {{ min_visits }} 次，且最长空档不超过设定上限，才计入达标面积。重叠或相接的时段合并为一次访问。空档包括夜间和窗口首尾。</p>
+  {% endif %}
   {% if not is_revisit %}
   <div class="strip">
     <div><div class="lab">选中卫星</div><div class="val">{{ sat_count }}</div></div>
