@@ -63,7 +63,7 @@ curl -s http://127.0.0.1:8766/api/v1/satellites/40118
 - `task1` 口径：默认 `W = min(3T, 336h)`；T 为整数，范围 48–168，默认 48。可选 `window_hours`（48–336）覆盖默认窗口，此时 `window.window_rule="user"`。无全区达标线，`allow_area_fallback=false`；`auto_expand=false`。未指定 `window_hours` 且 T>112h 时 W 达到 336h 上限（14 天），结果 `window.capped_by_horizon=true` 并标注。
 - 同一组选中卫星按全区裁剪面积加权。每个 5 km 网格合并重叠及相接的有效时段。至少有一次访问且最长空档（含夜间与窗口首尾）≤ T 计入可重访面积。若全目录没有可按期访问的网格，优先覆盖能访问一次的区域。
 - `task1` 的 `targets.revisit_hours` 为 T，`targets.area_pct` 和 `targets.temporal_coverage_pct` 为 null。完成计算的方案 `feasible=true`，即使部分覆盖。星数最优性用 `optimality` 表示，已证明最优为 `proven_optimal`，超时为 `time_limited`，求解器不可用时保留贪心方案并标记 `feasible_heuristic`。
-- `task3` 逐格合并重叠或相接的覆盖时段，至少两次独立访问且含首尾及夜间的最长空档不超过 T 才计入达标面积。按裁剪面积加权，默认目标 90%。新结果的 `targets.min_visits=2`。新报告网格属性 `visit_count` 记录合并后的访问次数。
+- `task3` 逐格合并重叠或相接的覆盖时段，至少两次独立访问且含首尾及夜间的最长空档不超过 T 才计入达标面积。按裁剪面积加权，默认目标 90%。新结果的 `targets.min_visits=2`。新报告网格属性 `visit_count` 记录合并后的访问次数。Task3 的 `report_data.playback.accesses` 按单星连续过境分图，跨图保留重复覆盖的网格。图数与单格独立访问次数分别统计。
 - `task1` 的 `summary_cards` 中 `estimate=true`，`qualified_area_pct` 是可重访面积占比，`covered_area_pct` 是至少一次覆盖占比，`coverage_by_visit_pct[i]` 是至少覆盖 i+1 次（至少重访 i 次）的累计面积百分比；次数档位按 `⌊W/T⌋` 次重访封顶（长度最多为 `⌊W/T⌋+1`），超出最高档的次数并入最高档，无覆盖时为 [0]。报告与结果页在首次覆盖后从“至少重访 1 次”（`i=1`，至少两次独立访问）起逐档展示。两项面积 KPI 仍供选星与历史列表使用，报告与结果页不展示。
 - 进度：`GET /plans/{job_id}` 的 `progress={stage,label,current,total,pct,elapsed_s,updated_at}`；阶段 `prepare/grid/opportunities/cloud/selection/metrics/playback/done`。机会阶段 `current/total` 是已传播卫星数；选星阶段 1/2、2/2。前端 1.2s 轮询，不提供 ETA。
 - AOI：只支持市/区县 adcode 或浙江省内 `POLYGON` WKT；自定义面积 >20,000 km² 返回 `aoi_too_large`，省级 AOI 也返回 `aoi_too_large`。
