@@ -12,46 +12,51 @@ from regional_opportunities import OpportunityStore
 from siriagent_skill.facade import TaskOutcome
 
 
-def max_revisits(window_seconds: float, revisit_seconds: float) -> int:
-    """评估窗口内最多可展示的重访次数：floor(W/T)。"""
+def periods(store: OpportunityStore, selected_indices, seconds: float) -> list[dict[int, int]]:
+    """以窗口起点为锚点，每个周期按网格保留首次访问的卫星。"""
+    step = timedelta(seconds=seconds)
+    if step <= timedelta(0):
+        raise ValueError("重访间隔必须为正")
+    n, tail = divmod(store.end_utc - store.start_utc, step)
+    buckets = [{} for _ in range(max(1, n + bool(tail)))]
+    selected = set(selected_indices)
+    by_cell = defaultdict(list)
+    for (sat, cell), windows in store.windows.items():
+        if sat in selected:
+            for w in windows:
+                start = max(w.start_utc, store.start_utc)
+                end = min(w.end_utc, store.end_utc)
+                if start < end:
+                    by_cell[cell].append((start, sat, end))
+    for cell, windows in by_cell.items():
+        previous_end = None
+        for start, sat, end in sorted(windows):
+            # 跨界的连续访问只归入开始周期，相接或重叠的多星时段不重复计数。
+            if previous_end is None or start > previous_end:
+                buckets[(start - store.start_utc) // step].setdefault(cell, sat)
+            previous_end = max(previous_end, end) if previous_end else end
+    return buckets
 
-    if revisit_seconds <= 0:
-        return 0
-    return max(0, int(window_seconds // revisit_seconds))
 
-
-def coverage(
-    metrics: RegionalMetricsResult, max_revisit_count: int | None = None
-) -> dict:
-    """数组第 i 项为至少覆盖 i+1 次（重访 i 次）的全区面积百分比。
-
-    ``max_revisit_count`` 为展示档位上限（通常 floor(W/T)）；超出最高档的
-    访问次数并入最高档，不改变可重访面积本身。
-    """
-
+def coverage(metrics: RegionalMetricsResult, buckets: list[dict[int, int]]) -> dict:
+    """累计分布取决于网格出现过的周期数，最长空档独立复核。"""
+    counts = Counter(cell for bucket in buckets for cell in bucket)
     areas = Counter()
-    qualified = 0.0
     for cell in metrics.grid_metrics:
-        count = cell.merged_coverage_window_count
-        areas[count] += cell.area_m2
-        if count and cell.qualified:
-            qualified += cell.area_m2
-    total = metrics.city.total_area_m2
+        areas[counts[cell.grid_index]] += cell.area_m2
 
     def percent(area):
-        return min(100.0, round(100 * area / total, 6)) if total else 0.0
+        return min(100.0, round(100 * area / metrics.city.total_area_m2, 6))
 
-    limit = max(areas, default=0)
-    if max_revisit_count is not None:
-        limit = min(limit, max_revisit_count + 1)
-    limit = max(1, limit)
-    levels = [0.0] * limit
-    for n in range(limit, 0, -1):
-        levels[n - 1] = percent(sum(area for count, area in areas.items() if count >= n))
+    levels = [percent(sum(area for k, area in areas.items() if k >= n))
+              for n in range(1, len(buckets) + 1)]
     return dict(
-        qualified_area_pct=percent(qualified),
+        qualified_area_pct=metrics.city.qualified_area_pct,
         covered_area_pct=levels[0],
         coverage_by_visit_pct=levels,
+        period_coverage_pct=[
+            percent(sum(metrics.grid_metrics[i].area_m2 for i in bucket)) for bucket in buckets
+        ],
     )
 
 
@@ -127,11 +132,11 @@ def select(store: OpportunityStore, seconds: float, greedy_seconds: float, ilp_s
         replace(c, qualified=bool(c.qualified and c.merged_coverage_window_count))
         for c in metrics.grid_metrics
     )
-    window_seconds = (store.end_utc - store.start_utc).total_seconds()
-    cards = coverage(metrics, max_revisits(window_seconds, seconds))
+    qualified_area = sum(c.area_m2 for c in cells if c.qualified)
+    qualified_pct = min(100.0, round(100 * qualified_area / metrics.city.total_area_m2, 6))
     city = replace(
         metrics.city,
-        qualified_area_pct=cards["qualified_area_pct"],
+        qualified_area_pct=qualified_pct,
         qualified_grid_count=sum(c.qualified for c in cells),
     )
     metrics = replace(metrics, city=city, grid_metrics=cells)
@@ -142,7 +147,7 @@ def select(store: OpportunityStore, seconds: float, greedy_seconds: float, ilp_s
         selected_sat_ids=[int(store.satellites[i].norad_id) for i in indices],
         satellite_count=len(indices),
         mrt_target_s=seconds,
-        achieved_area_pct=cards["qualified_area_pct"],
+        achieved_area_pct=qualified_pct,
     )
     return TaskOutcome(
         dict(objective="revisit", recommended_result=recommended),

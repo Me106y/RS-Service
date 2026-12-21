@@ -2,6 +2,12 @@
 
 RS-Service 的用户可见变化。版本规则见 [VERSIONING.md](https://github.com/Me106y/SIRIAgent/blob/main/docs/VERSIONING.md)。
 
+## [2.8.0] - 2026-12-21
+
+### Changed
+
+- Task1 按固定周期统计每格覆盖，同周期只计一次，首次不计重访。报告逐周期绘图，保留实际最长空档复核。
+
 ## [2.7.1] - 2026-12-21
 
 ### Fixed
