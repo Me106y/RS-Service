@@ -2,6 +2,12 @@
 
 RS-Service 的用户可见变化。版本规则见 [VERSIONING.md](https://github.com/Me106y/SIRIAgent/blob/main/docs/VERSIONING.md)。
 
+## [2.6.1] - 2026-12-21
+
+### Fixed
+
+- 区域重访 HTML 报告恢复“至少重访 1 次”一档，显示至少两次独立访问的累计面积占比。
+
 ## [2.6.0] - 2026-12-21
 
 ### Added
