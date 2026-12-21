@@ -351,10 +351,18 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
 
   <section id="cover">
     <h2>访问覆盖</h2>
+    {% if min_visits and access_count %}
+    <p class="lede">下方按卫星过境时间分图，每个点代表一个网格。不同图中位置相同的点表示同一地点。{% if total_grids and qualified_grids is not none %}全区 {{ total_grids }} 个网格中，<b>{{ qualified_grids }} 个</b>满足独立访问次数和最长空档要求。{% endif %}</p>
+    {% else %}
     <p class="lede">每个点是一个裁剪网格单元；颜色表示这次访问覆盖该网格的卫星。{% if access_count %}本窗口共 <b>{{ access_count }}</b> 次访问；地图按过境分组展示，组数与单格重访次数无关，下方每张图对应一次访问。{% else %}拖动时间轴查看覆盖累积，点按播放按 {{ speed_label }} 推进。{% endif %}</p>
+    {% endif %}
     <div class="mapwrap">
       {% if access_count %}
+      {% if min_visits %}
+      <div class="access-head"><strong>共 {{ access_count }} 次过境</strong><span>重叠或相接的观测时段在同一网格只计一次访问。</span></div>
+      {% else %}
       <div class="access-head"><strong>共 {{ access_count }} 次访问</strong><span>一次访问可由多颗卫星拼成；颜色表示该次覆盖该网格的卫星。</span></div>
+      {% endif %}
       <div class="access-grid">
         {% for a in accesses %}
         <figure class="access-card">

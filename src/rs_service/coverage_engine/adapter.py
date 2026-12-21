@@ -652,18 +652,26 @@ def _aoi_outline(aoi: dict[str, Any]) -> list[list[float]]:
 
 
 
-def _accesses(
-    store: Any,
-    selected_indices: Iterable[int],
-    cells: Any,
-) -> list[dict[str, Any]]:
-    """把过境按时间累积成“一次完整覆盖”的访问；一次访问可由多颗卫星拼成。"""
+def _revisit_passes(store: Any, selected: set[int]) -> list:
+    """每颗卫星按连续过境分图，保留前次已覆盖的网格，与城市过境表一致。"""
+    by_sat: dict[int, list] = {sat: [] for sat in selected}
+    for (sat, cell), windows in store.windows.items():
+        if sat in selected:
+            by_sat[sat].extend((w.start_utc, w.end_utc, cell) for w in windows)
+    passes = []
+    for sat, intervals in by_sat.items():
+        current = None
+        for start, end, cell in sorted(intervals):
+            if current is None or start > current["end"]:
+                current = {"sat_index": sat, "start": start, "end": end, "cells": set()}
+                passes.append(current)
+            current["end"] = max(current["end"], end)
+            current["cells"].add(cell)
+    passes.sort(key=lambda item: (item["start"], item["sat_index"]))
+    return [([item], item["cells"]) for item in passes]
 
-    selected = {int(item) for item in selected_indices}
-    names = {
-        int(store.satellites[index].norad_id): store.satellites[index].name
-        for index in selected
-    }
+
+def _coverage_groups(store: Any, selected: set[int], cells: Any) -> list:
     segments: dict[tuple[int, datetime, datetime], set[int]] = {}
     for (sat_index, grid_index), windows in store.windows.items():
         if sat_index not in selected:
@@ -702,6 +710,27 @@ def _accesses(
         else:
             groups.append((current, covered))
 
+    return groups
+
+
+def _accesses(
+    store: Any,
+    selected_indices: Iterable[int],
+    cells: Any,
+) -> list[dict[str, Any]]:
+    """Task3 按卫星过境展示，其他任务沿用原有覆盖分组。"""
+
+    selected = {int(item) for item in selected_indices}
+    names = {
+        int(store.satellites[index].norad_id): store.satellites[index].name
+        for index in selected
+    }
+    by_pass = getattr(store, "require_revisit", False)
+    groups = (
+        _revisit_passes(store, selected)
+        if by_pass else _coverage_groups(store, selected, cells)
+    )
+
     result: list[dict[str, Any]] = []
     for index, (segments, group_cells) in enumerate(groups, 1):
         sat_ids: list[int] = []
@@ -722,7 +751,7 @@ def _accesses(
         start = min(segment["start"] for segment in segments)
         end = max(segment["end"] for segment in segments)
         imaging_minutes = sum(
-            max(1.0, (segment["end"] - segment["start"]).total_seconds() / 60.0)
+            max(0.0 if by_pass else 1.0, (segment["end"] - segment["start"]).total_seconds() / 60.0)
             for segment in segments
         )
         result.append(

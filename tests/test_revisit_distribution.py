@@ -139,3 +139,26 @@ def test_task3_solvers_need_separate_passes_not_separate_satellites(monkeypatch)
         store.windows = {(0, 0): (first, second)}
         result = solve(store, **params)
         assert result.feasible and result.selected_sat_indices == (0,)
+
+
+def test_task3_maps_keep_repeat_passes_even_without_full_coverage():
+    from dataclasses import replace
+
+    from rs_service.coverage_engine.adapter import _accesses
+
+    store = sample()
+    store.require_revisit = True
+    for sat in store.satellites:
+        sat.name = str(sat.norad_id)
+    for i, cell in enumerate(store.grid.cells):
+        cell.representative_lon, cell.representative_lat = i, 0
+    first, adjacent, later = store.windows[0, 0][:3]
+    store.windows = {
+        (0, 0): (first, adjacent, later),
+        (1, 0): (replace(first, sat_index=1),),
+        (0, 1): (replace(first, grid_index=1),),
+    }
+    maps = _accesses(store, [0, 1], store.grid.cells)
+    assert [item["cells"] for item in maps] == [2, 1, 1]
+    assert [item["duration_minutes"] for item in maps] == [120, 60, 60]
+    assert maps[0]["points"][0] == maps[2]["points"][0]

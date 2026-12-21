@@ -2,6 +2,12 @@
 
 RS-Service 的用户可见变化。版本规则见 [VERSIONING.md](https://github.com/Me106y/SIRIAgent/blob/main/docs/VERSIONING.md)。
 
+## [2.7.1] - 2026-12-21
+
+### Fixed
+
+- Task3 报告按卫星过境分别绘图，保留重复覆盖的网格，显示满足重访条件的网格数。
+
 ## [2.7.0] - 2026-12-21
 
 ### Changed

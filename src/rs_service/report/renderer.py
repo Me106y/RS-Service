@@ -412,6 +412,10 @@ def render_report(result: dict[str, Any], run_id: str | None = None) -> str:
         headline=headline,
         coverage_label=_coverage_label,
         min_visits=targets.get("min_visits"),
+        qualified_grids=(
+            ((result.get("selection") or {}).get("recommended_result") or {}).get("metrics") or {}
+        ).get("qualified_grid_count"),
+        total_grids=playback.get("total"),
         operation_label=label,
         city_name=city.get("name") or "—",
         city_area=float(city.get("area_km2") or 0.0),
