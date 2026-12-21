@@ -315,12 +315,17 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
   {% if is_revisit %}
   <div class="visit-bars">
     <strong>重访次数分布 · 面积占比估算</strong>
+    {% if periodic %}
+    <p class="fine">每 {{ period_hours }} 为一个周期，共 {{ cards.period_coverage_pct|length }} 个周期，最多重访 {{ cards.period_coverage_pct|length - 1 }} 次。同一网格每周期只计一次，首次覆盖后每多覆盖一个周期计一次重访。各档包含更高次数的面积，不能相加。</p>
+    {% else %}
     <p class="fine">首次覆盖后每次独立访问计一次重访。各档包含更高次数的面积，不能相加。档位按评估窗口 ÷ 重访间隔向下取整封顶{% if revisit_cap is not none %}（当前最多 {{ revisit_cap }} 次重访）{% endif %}，超出部分并入最高档。</p>
+    {% endif %}
     {% for pct in cards.coverage_by_visit_pct or [] %}
     <div><span>{% if loop.first %}至少覆盖 1 次{% else %}至少重访 {{ loop.index0 }} 次{% endif %}</span>
       <i><b style="width:{{ pct }}%"></b></i><span>{{ coverage_label(pct)|e }}%</span></div>
     {% else %}—{% endfor %}
-    {% if cards.coverage_by_visit_pct and cards.coverage_by_visit_pct|length == 1 %}<p>没有重复访问</p>{% endif %}
+    {% if periodic and cards.coverage_by_visit_pct[1]|default(0) == 0 %}<p>没有跨周期重访</p>
+    {% elif cards.coverage_by_visit_pct and cards.coverage_by_visit_pct|length == 1 %}<p>没有重复访问</p>{% endif %}
   </div>
   {% endif %}
   <div class="context">
@@ -351,14 +356,18 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
 
   <section id="cover">
     <h2>访问覆盖</h2>
-    {% if min_visits and access_count %}
+    {% if periodic %}
+    <p class="lede">每张图对应一个固定周期。每个点代表一个网格，颜色表示本周期首次覆盖该网格的卫星。相同位置在多张图中出现，表示该地点有跨周期重访。</p>
+    {% elif min_visits and access_count %}
     <p class="lede">下方按卫星过境时间分图，每个点代表一个网格。不同图中位置相同的点表示同一地点。{% if total_grids and qualified_grids is not none %}全区 {{ total_grids }} 个网格中，<b>{{ qualified_grids }} 个</b>满足独立访问次数和最长空档要求。{% endif %}</p>
     {% else %}
     <p class="lede">每个点是一个裁剪网格单元；颜色表示这次访问覆盖该网格的卫星。{% if access_count %}本窗口共 <b>{{ access_count }}</b> 次访问；地图按过境分组展示，组数与单格重访次数无关，下方每张图对应一次访问。{% else %}拖动时间轴查看覆盖累积，点按播放按 {{ speed_label }} 推进。{% endif %}</p>
     {% endif %}
     <div class="mapwrap">
       {% if access_count %}
-      {% if min_visits %}
+      {% if periodic %}
+      <div class="access-head"><strong>共 {{ access_count }} 个周期</strong><span>北京时间，按网格裁剪面积加权。</span></div>
+      {% elif min_visits %}
       <div class="access-head"><strong>共 {{ access_count }} 次过境</strong><span>重叠或相接的观测时段在同一网格只计一次访问。</span></div>
       {% else %}
       <div class="access-head"><strong>共 {{ access_count }} 次访问</strong><span>一次访问可由多颗卫星拼成；颜色表示该次覆盖该网格的卫星。</span></div>
@@ -366,12 +375,12 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
       <div class="access-grid">
         {% for a in accesses %}
         <figure class="access-card">
-          <canvas class="access-map" data-access="{{ loop.index0 }}" width="480" height="320" role="img" aria-label="第 {{ a.index }} 次访问覆盖"></canvas>
-          <figcaption><span class="access-no">#{{ a.index }}</span> {{ a.start_label }}–{{ a.end_label }}<br><span class="access-sats">{% for sat in a.satellites %}<span class="swatch" style="--c:{{ sat_colors[sat.sat_id|string] }}"></span>{{ sat.name }}{% if not loop.last %}、{% endif %}{% endfor %}</span> · {{ a.cells }} 格 · {{ "%.1f"|format(a.duration_minutes) }} min</figcaption>
+          <canvas class="access-map" data-access="{{ loop.index0 }}" width="480" height="320" role="img" aria-label="第 {{ a.index }} {{ "周期" if periodic else "次访问" }}覆盖"></canvas>
+          <figcaption><span class="access-no">#{{ a.index }}</span> {{ a.start_label }}–{{ a.end_label }}<br><span class="access-sats">{% for sat in a.satellites %}<span class="swatch" style="--c:{{ sat_colors[sat.sat_id|string] }}"></span>{{ sat.name }}{% if not loop.last %}、{% endif %}{% endfor %}</span> · {{ a.cells }} 格{% if periodic %} · {{ coverage_label(a.coverage_pct)|e }}%{% endif %} · {{ "%.1f"|format(a.duration_minutes) }} min</figcaption>
         </figure>
         {% endfor %}
       </div>
-      <details class="access-details"><summary>访问明细表</summary>
+      <details class="access-details"><summary>{{ "周期明细表" if periodic else "访问明细表" }}</summary>
       <table class="access-table"><thead><tr><th class="num">#</th><th>时间</th><th>卫星</th><th class="num">覆盖</th><th class="num">时长</th></tr></thead><tbody>
       {% for a in accesses %}<tr>
         <td class="num">{{ a.index }}</td>
@@ -408,12 +417,16 @@ footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--line);color:v
 
   <section id="purchase">
     <h2>推荐计划</h2>
-    <p class="lede">求解状态 <b>{{ optimality }}</b>{% if not is_revisit %}；可行性 <b>{{ "是" if feasible else "否" }}</b>{% endif %}。{% if access_count %}下表是窗口内的每次访问，以及对目标区域的覆盖率；一次访问可由多颗卫星拼成。{% else %}下表是选中卫星在本窗口内的过境窗口。{% endif %}</p>
+    <p class="lede">求解状态 <b>{{ optimality }}</b>{% if not is_revisit %}；可行性 <b>{{ "是" if feasible else "否" }}</b>{% endif %}。{% if periodic %}同周期多次拍摄只计一次覆盖。累计成像按各卫星在本周期的有效过境时长分别求和。{% elif access_count %}下表是窗口内的每次访问，以及对目标区域的覆盖率；一次访问可由多颗卫星拼成。{% else %}下表是选中卫星在本窗口内的过境窗口。{% endif %}</p>
     {% if access_count %}
-    <table><thead><tr><th class="num">访问</th><th>时间</th><th>卫星</th><th class="num">对目标区域覆盖率</th><th class="num">累计成像</th></tr></thead><tbody>
+    <table><thead><tr><th class="num">{{ "周期" if periodic else "访问" }}</th><th>时间</th><th>卫星</th><th class="num">对目标区域覆盖率</th><th class="num">累计成像</th></tr></thead><tbody>
     {% for a in accesses %}<tr><td class="num">#{{ a.index }}</td><td class="mono">{{ a.start_label }}–{{ a.end_label }}</td><td>{% for sat in a.satellites %}{{ sat.name }}{% if not loop.last %}、{% endif %}{% endfor %}</td><td class="num">{{ "%.1f"|format(a.coverage_pct) }}%</td><td class="num">{{ "%.1f"|format(a.duration_minutes) }} min</td></tr>{% endfor %}
     </tbody></table>
+    {% if periodic %}
+    <p class="fine">每个周期的覆盖率按该周期覆盖的网格面积占全区面积的比例计算。</p>
+    {% else %}
     <p class="fine">对目标区域覆盖率 = 这次访问覆盖的网格数 ÷ 目标区域全部网格数。首屏面积占比按网格实际面积加权。</p>
+    {% endif %}
     {% else %}
     <table><thead><tr><th>卫星</th><th>开始</th><th>结束</th><th class="num">时长</th></tr></thead><tbody>
     {% for p in passes %}<tr><td>{{ p.satellite }}{% if p.segment_count > 1 %}<span class="seg">第 {{ p.segment_index }}/{{ p.segment_count }} 段</span>{% endif %}</td><td class="mono">{{ p.start_label }}</td><td class="mono">{{ p.end_label }}</td><td class="num">{{ "%.1f"|format(p.duration_minutes) }} min</td></tr>{% endfor %}

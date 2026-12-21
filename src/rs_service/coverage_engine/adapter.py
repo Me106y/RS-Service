@@ -771,10 +771,40 @@ def _accesses(
     return result
 
 
+def _period_maps(store, selected_indices, buckets, step, percentages):
+    """地图和累计分布使用同一批周期网格。成像时长按单星过境裁剪后求和。"""
+    passes = [segments[0] for segments, _ in _revisit_passes(store, set(selected_indices))]
+    result = []
+    for index, bucket in enumerate(buckets):
+        start = store.start_utc + index * step
+        end = min(start + step, store.end_utc)
+        points = []
+        for cell_index, sat in sorted(bucket.items()):
+            cell = store.grid.cells[cell_index]
+            points.append([round(cell.representative_lon, 4), round(cell.representative_lat, 4),
+                           int(store.satellites[sat].norad_id)])
+        active = [p for p in passes if p["start"] < end and p["end"] > start]
+        duration = sum((min(end, p["end"]) - max(start, p["start"])).total_seconds()
+                       for p in active)
+        satellites = [store.satellites[i] for i in sorted({p["sat_index"] for p in active})]
+        result.append({
+            "index": index + 1,
+            "start_label": (start + timedelta(hours=8)).strftime("%m-%d %H:%M"),
+            "end_label": (end + timedelta(hours=8)).strftime("%m-%d %H:%M"),
+            "duration_minutes": round(duration / 60, 1),
+            "cells": len(bucket),
+            "coverage_pct": percentages[index],
+            "points": points,
+            "satellites": [{"sat_id": int(s.norad_id), "name": s.name} for s in satellites],
+        })
+    return result
+
+
 def _playback(
     store: Any,
     selected_indices: Iterable[int],
     start_utc: datetime,
+    period_maps=None,
 ) -> dict[str, Any]:
     """重建"逐格点覆盖"时间轴，供报告的地图画布回放。
 
@@ -845,7 +875,7 @@ def _playback(
         "colors": colors,
         "colors_light": colors_light,
         "start_label": (start_utc + timedelta(hours=8)).strftime("%m-%d %H:%M"),
-        "accesses": _accesses(store, selected_indices, cells),
+        "accesses": period_maps if period_maps is not None else _accesses(store, selected_indices, cells),
     }
 
 
@@ -854,6 +884,7 @@ def _attach_report_data(
     candidates: list[Candidate],
     aoi: dict[str, Any],
     store: Any,
+    buckets=None,
 ) -> None:
     selection = (result.get("selection") or {}).get("recommended_result") or {}
     selected_ids = [int(item) for item in selection.get("selected_sat_ids") or []]
@@ -879,9 +910,24 @@ def _attach_report_data(
     start = datetime.fromisoformat(
         result["input_summary"]["start_utc"].replace("Z", "+00:00")
     )
+    indices = selection.get("selected_sat_indices") or []
+    period_maps = None
+    if buckets is not None:
+        per_grid = {
+            cell.grid_id: [n for n, bucket in enumerate(buckets, 1) if i in bucket]
+            for i, cell in enumerate(store.grid.cells)
+        }
+        geojson = (result.get("coverage_map") or {}).get("geojson") or {}
+        for feature in geojson.get("features", []):
+            props = feature["properties"]
+            props["covered_periods"] = per_grid[props["grid_id"]]
+        period_maps = _period_maps(
+            store, indices, buckets, timedelta(seconds=selection["mrt_target_s"]),
+            result["summary_cards"]["period_coverage_pct"],
+        )
     result["report_data"] = {
         "aoi_outline": _aoi_outline(aoi),
-        "playback": _playback(store, selection.get("selected_sat_indices") or [], start),
+        "playback": _playback(store, indices, start, period_maps),
         "sats": sats,
         "selected_ids": selected_ids,
         "selected_count": len(selected_ids),
@@ -1133,10 +1179,9 @@ def _run_once(
                     store, seconds,
                     spec.greedy_time_limit_s, spec.selection_time_limit_s,
                 )
-                window_seconds = (store.end_utc - store.start_utc).total_seconds()
-                captured["coverage"] = revisit.coverage(
-                    outcome.metrics, revisit.max_revisits(window_seconds, seconds)
-                )
+                buckets = revisit.periods(store, outcome.selected_sat_indices, seconds)
+                captured["buckets"] = buckets
+                captured["coverage"] = revisit.coverage(outcome.metrics, buckets)
                 return outcome
 
             result = execute_request(
@@ -1168,7 +1213,7 @@ def _run_once(
     if progress is not None:
         progress("playback", "回放与报告数据", None, None)
     if captured.get("store") is not None:
-        _attach_report_data(result, candidates, aoi, captured["store"])
+        _attach_report_data(result, candidates, aoi, captured["store"], captured.get("buckets"))
         _attach_candidate_review(
             result,
             spec,

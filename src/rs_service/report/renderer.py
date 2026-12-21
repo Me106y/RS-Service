@@ -172,6 +172,12 @@ def _notes(result: dict[str, Any]) -> list[str]:
             "面积加权 ART：按网格面积加权的平均重访间隔（相邻两次覆盖之间的平均空档）；"
             "task5 不设面积目标，报告不展示面积达标率。"
         )
+    elif operation == "revisit" and (result.get("summary_cards") or {}).get("period_coverage_pct"):
+        notes.append(
+            "周期从评估窗口起点划分，最后不足一个周期的时段按实际长度保留。"
+            "重叠或相接的时段合并后按开始时间归入周期，边界时刻归入下一周期。"
+            "最长空档按实际观测时间计算，含夜间和窗口首尾。"
+        )
     elif operation == "revisit":
         notes.append(
             "重访次数分布：首次覆盖后每次独立访问计一次重访，各档为全区裁剪面积加权的累计占比，"
@@ -466,6 +472,8 @@ def render_report(result: dict[str, Any], run_id: str | None = None) -> str:
         purchase_run_id=run_id,
         review=_review_view(result),
         revisit_cap=revisit_cap,
+        periodic=is_revisit and bool(cards.get("period_coverage_pct")),
+        period_hours=_duration_label(task2_target_min) if is_revisit else None,
     )
 
 

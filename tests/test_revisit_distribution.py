@@ -34,50 +34,60 @@ def sample():
     return store
 
 
-def test_partial_area_and_capped_revisits():
+def summarize(store, hours=48):
+    result = revisit.select(store, hours * 3600, 60, 30)
+    periods = revisit.periods(store, result.selected_sat_indices, hours * 3600)
+    return revisit.coverage(result.metrics, periods)
+
+
+def test_periods_deduplicate_before_area_weighting():
     store = sample()
-    result = revisit.select(store, 48 * 3600, 60, 30)
-    assert result.selected_sat_indices == (0,)
-    assert result.feasible
-    cap = revisit.max_revisits(144 * 3600, 48 * 3600)
-    assert cap == 3
-    cards = revisit.coverage(result.metrics, cap)
+    cards = summarize(store)
     assert cards["qualified_area_pct"] == 65
     assert cards["covered_area_pct"] == 90
-    # 同格 5 次访问（重访 4 次）在 144h/48h 下封顶到 3 次重访，超出并入最高档。
-    assert cards["coverage_by_visit_pct"] == [90, 65, 65, 65]
+    assert cards["coverage_by_visit_pct"] == [90, 65, 65]
+    assert cards["period_coverage_pct"] == [90, 65, 65]
 
 
-def test_cap_is_floor_of_window_over_interval():
-    assert revisit.max_revisits(144 * 3600, 48 * 3600) == 3
-    assert revisit.max_revisits(48 * 3600, 48 * 3600) == 1
-    assert revisit.max_revisits(48 * 3600, 168 * 3600) == 0
-    assert revisit.max_revisits(336 * 3600, 48 * 3600) == 7
-    assert revisit.max_revisits(144 * 3600, 0) == 0
+def test_period_boundaries_same_period_and_crossing():
+    from dataclasses import replace
+
+    store = sample()
+    window = store.windows[0, 0][0]
+
+    def visits(*hours, sat=0):
+        return tuple(replace(window, sat_index=sat,
+                             start_utc=store.start_utc + timedelta(hours=h),
+                             end_utc=store.start_utc + timedelta(hours=h + 1)) for h in hours)
+
+    store.windows = {(0, 0): visits(10, 50, 90, 130), (1, 0): visits(55, sat=1)}
+    assert summarize(store)["coverage_by_visit_pct"] == [65, 65, 65]
+    assert [len(p) for p in revisit.periods(store, [0, 1], 48 * 3600)] == [1, 1, 1]
+    store.windows = {(0, 0): visits(50, 90)}
+    assert summarize(store)["coverage_by_visit_pct"] == [65, 0, 0]
+    store.windows = {(0, 0): visits(48, 96, 144)}
+    assert summarize(store)["period_coverage_pct"] == [0, 65, 65]
+    store.windows = {(0, 0): visits(47.5, 48.5, 97)}
+    assert summarize(store)["period_coverage_pct"] == [65, 0, 65]
+    store.end_utc = store.start_utc + timedelta(hours=100)
+    assert summarize(store)["period_coverage_pct"] == [65, 0, 65]
 
 
 def test_short_window_and_no_visits():
     store = sample()
     store.end_utc = store.start_utc + timedelta(hours=48)
-    assert (
-        revisit.coverage(
-            revisit.select(store, 48 * 3600, 60, 30).metrics,
-            revisit.max_revisits(48 * 3600, 48 * 3600),
-        )["qualified_area_pct"]
-        == 90
-    )
+    assert summarize(store)["coverage_by_visit_pct"] == [90]
+    assert summarize(store, 72)["coverage_by_visit_pct"] == [90]
     store.windows.clear()
-    assert revisit.coverage(
-        revisit.select(store, 48 * 3600, 60, 30).metrics,
-        revisit.max_revisits(48 * 3600, 48 * 3600),
-    )["coverage_by_visit_pct"] == [0]
+    assert summarize(store)["coverage_by_visit_pct"] == [0]
 
 
-def test_no_periodic_area_still_returns_once_coverage():
-    result = revisit.select(sample(), 60, 60, 30)
-    cards = revisit.coverage(result.metrics)
+def test_period_counts_do_not_replace_gap_checks():
+    store = sample()
+    store.windows = {(0, 0): tuple(store.windows[0, 0][i] for i in (0, 3, 5))}
+    cards = summarize(store)
     assert cards["qualified_area_pct"] == 0
-    assert cards["covered_area_pct"] == 90
+    assert cards["coverage_by_visit_pct"] == [65, 65, 65]
 
 
 def test_missing_solver_keeps_greedy_solution(monkeypatch):

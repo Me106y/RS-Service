@@ -369,3 +369,15 @@ def test_revisit_partial_coverage():
     assert "内可重访" not in html and "至少覆盖一次" not in html
     assert 'class="lab"' not in html
     assert "未达标" not in html and "可行性 <b>" not in html and "目标 100%" not in html
+
+
+def test_task1_fixed_period_labels():
+    result = fake_result()
+    result.update(operation="revisit", targets={"mrt_minutes": 2880, "revisit_hours": 48})
+    result["summary_cards"].update(
+        coverage_by_visit_pct=[90, 70, 60], period_coverage_pct=[70, 80, 70],
+    )
+    html = render_report(result)
+    assert "最多重访 2 次" in html and "至少重访 2 次" in html
+    assert "至少重访 3 次" not in html and "每次独立访问计一次重访" not in html
+    assert "每周期只计一次" in html
