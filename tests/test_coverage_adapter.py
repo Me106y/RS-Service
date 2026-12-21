@@ -81,14 +81,9 @@ def test_payload_never_adds_pointing_override() -> None:
     assert "pointing" not in payload["satellite_profile_overrides"][0]
 
 
-def test_plan_create_rejects_targeted_pointing() -> None:
+def test_plan_create_rejects_unknown_operation() -> None:
     with pytest.raises(ValidationError):
-        PlanCreate(
-            operation="task1",
-            aoi_code="330100",
-            temporal_coverage_target_pct=0.3,
-            pointing="targeted",
-        )
+        PlanCreate(operation="task9", aoi_code="330100")
 
 
 def test_workspace_writes_omm_json_and_geojson(tmp_path) -> None:
@@ -248,33 +243,62 @@ def test_task1_auto_expand_ladder_only_for_task1() -> None:
 
 
 def test_revisit_has_no_auto_expand() -> None:
-    with pytest.raises(ValidationError):
-        PlanCreate(operation="task2", aoi_code="330100", mrt_target_minutes=24)
-    model = PlanCreate(operation="revisit", aoi_code="330100", revisit_hours=48)
+    model = PlanCreate(operation="task1", aoi_code="330100", revisit_hours=48)
     assert model.to_spec().auto_expand is False
+    assert PlanCreate(operation="task2", aoi_code="330100", auto_expand=True).to_spec().auto_expand is True
 
 
-def test_single_revisit_task() -> None:
-    assert [item["operation"] for item in TASKS] == ["revisit"]
+def test_six_tasks() -> None:
+    assert [item["operation"] for item in TASKS] == ["task1", "task2", "task3", "task4", "task5", "task6"]
+def test_six_task_engine_mapping() -> None:
+    expected = {
+        "task1": "revisit",
+        "task2": "task1",
+        "task3": "task2",
+        "task4": "task3",
+        "task5": "task4",
+        "task6": "task5",
+    }
+    for operation, engine in expected.items():
+        spec = PlanCreate(operation=operation, aoi_code="330100").to_spec()
+        assert spec.operation == engine
+
+
+def test_task5_forwards_quantile_and_budget() -> None:
+    spec = PlanCreate(
+        operation="task5",
+        aoi_code="330100",
+        n_budget=4,
+        area_target_pct=75,
+        mrt_area_quantile_pct=80,
+        exact_budget=True,
+    ).to_spec()
+    assert spec.operation == "task4"
+    assert spec.n_budget == 4
+    assert spec.area_target_pct == 75.0
+    assert spec.mrt_area_quantile_pct == 80.0
+    assert spec.exact_budget is True
+
+
 
 
 def test_plan_create_requires_aoi() -> None:
     with pytest.raises(ValidationError):
-        PlanCreate(operation="revisit", revisit_hours=48)
+        PlanCreate(operation="task1", revisit_hours=48)
     with pytest.raises(ValidationError):
         PlanCreate(
-            operation="revisit",
+            operation="task1",
             aoi_code="330100",
             aoi_wkt="POLYGON ((120 30, 121 30, 121 31, 120 30))",
         )
-    spec = PlanCreate(operation="revisit", aoi_code="330100").to_spec()
+    spec = PlanCreate(operation="task1", aoi_code="330100").to_spec()
     assert spec.area_target_pct is None
     assert spec.temporal_coverage_target_pct is None
 
 
 def test_plan_create_to_spec_defaults_timezone() -> None:
     model = PlanCreate(
-        operation="revisit",
+        operation="task1",
         aoi_code="330100",
         revisit_hours=48,
         start_utc=datetime(2026, 11, 5),

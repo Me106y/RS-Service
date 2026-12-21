@@ -572,19 +572,17 @@ def build_kpi(key: str, result: dict[str, Any]) -> dict[str, Any]:
             "unit": "%",
         }
     if key == "task2":
-        p95 = selection.get("p95_mrt_s")
-        if p95 is not None:
-            return {
-                "key": "p95_mrt_s",
-                "label": "P95 重访",
-                "value": _round(float(p95) / 3600.0),
-                "unit": "h",
-            }
+        target = targets.get("revisit_hours")
+        label = (
+            f"达标面积（最长重访 ≤ {float(target):g} h）"
+            if target is not None
+            else "达标面积（最长重访 ≤ T）"
+        )
         return {
-            "key": "area_weighted_mrt_minutes",
-            "label": "面积加权 MRT",
-            "value": _round(cards.get("area_weighted_mrt_minutes")),
-            "unit": "分",
+            "key": "qualified_area_pct",
+            "label": label,
+            "value": _round(cards.get("qualified_area_pct")),
+            "unit": "%",
         }
     if key == "task5":
         art = selection.get("area_weighted_art_s")
@@ -601,6 +599,14 @@ def build_kpi(key: str, result: dict[str, Any]) -> dict[str, Any]:
             "value": _round(cards.get("area_weighted_art_minutes")),
             "unit": "分",
         }
+    if key == "task1":
+        target = targets.get("area_pct") or 90.0
+        return {
+            "key": "qualified_area_pct",
+            "label": f"达标面积（目标 {float(target):g}%）",
+            "value": _round(cards.get("qualified_area_pct")),
+            "unit": "%",
+        }
     return {
         "key": "qualified_area_pct",
         "label": "达标面积",
@@ -609,24 +615,67 @@ def build_kpi(key: str, result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# 对外六个任务的编号与标签；引擎内部仍是 revisit/task1..task5。
+CANONICAL_LABELS = {
+    "task1": "区域重访",
+    "task2": "最少星达到覆盖率",
+    "task3": "最少星达到重访",
+    "task4": "给定星数最大化覆盖面积",
+    "task5": "给定星数最小化面积分位 MRT",
+    "task6": "给定星数最小化 ART",
+}
+CANONICAL_TO_ENGINE = {
+    "task1": "revisit",
+    "task2": "task1",
+    "task3": "task2",
+    "task4": "task3",
+    "task5": "task4",
+    "task6": "task5",
+}
+ENGINE_TO_CANONICAL = {value: key for key, value in CANONICAL_TO_ENGINE.items()}
+
+
+def engine_to_canonical(operation: str | None) -> str:
+    """结果里的 ``operation`` 是引擎键（revisit/task1..task5），转成对外编号。"""
+
+    value = str(operation or "")
+    return ENGINE_TO_CANONICAL.get(value, canonical_key(value))
+
+
+def canonical_key(operation: str | None) -> str:
+    """把新旧任何标识归一成对外 task1..task6。"""
+
+    value = str(operation or "")
+    if value in CANONICAL_LABELS:
+        return value
+    if value in ENGINE_TO_CANONICAL:
+        return ENGINE_TO_CANONICAL[value]
+    legacy = LEGACY_TASK_KEYS.get(value)
+    if legacy:
+        return ENGINE_TO_CANONICAL.get(legacy, legacy)
+    return task_key(value)
+
+
 def build_meta(
     result: dict[str, Any],
     run_id: str,
     *,
     created_at: str | None = None,
+    task: str | None = None,
 ) -> dict[str, Any]:
     """历史列表要用的精简元数据：plan.json 动辄几百 KB，列表不能每份都全读。"""
 
     cards = result.get("summary_cards") or {}
     city = result.get("city") or {}
     window = result.get("input_summary") or {}
-    key = task_key(result.get("operation"))
+    key = task or engine_to_canonical(result.get("operation"))
+    label = CANONICAL_LABELS.get(key) or TASK_LABELS.get(key, "其他任务")
     area_name = str(city.get("name") or "—")
     adcode = str(city.get("adcode") or "")
     return {
         "run_id": run_id,
         "task": key,
-        "task_label": TASK_LABELS.get(key, "其他任务"),
+        "task_label": label,
         "aoi_kind": (
             "custom" if adcode.startswith("custom_") or area_name == "自定义范围" else "city"
         ),
@@ -634,7 +683,7 @@ def build_meta(
         "window_start": window.get("start_utc"),
         "window_end": window.get("end_utc"),
         "sat_count": int(cards.get("satellite_count") or 0),
-        "kpi": build_kpi(key, result),
+        "kpi": build_kpi(CANONICAL_TO_ENGINE.get(key, key), result),
         "feasible": bool(result.get("feasible")),
         "created_at": created_at or datetime.now(UTC).isoformat(timespec="seconds"),
     }
@@ -645,11 +694,12 @@ def write_report(
     run_id: str,
     *,
     root: Path | None = None,
+    task: str | None = None,
 ) -> dict[str, Any]:
     """落盘一份报告：``<root>/<task>/<run_id>/``，并挪动根上的 latest 软链。"""
 
     target_root = Path(root) if root else report_root()
-    key = task_key(result.get("operation"))
+    key = task or engine_to_canonical(result.get("operation"))
     target = target_root / key / run_id
     target.mkdir(parents=True, exist_ok=True)
 
@@ -657,7 +707,7 @@ def write_report(
     plan_path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
     report_path = target / "report.html"
     report_path.write_text(render_report(result, run_id), encoding="utf-8")
-    meta = build_meta(result, run_id)
+    meta = build_meta(result, run_id, task=key)
     meta_path = target / "meta.json"
     meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 

@@ -169,22 +169,22 @@ def test_write_report_writes_files_and_latest(tmp_path: Path) -> None:
 
 def test_write_report_groups_runs_under_task_dir(tmp_path: Path) -> None:
     info = write_report(fake_result(), "run1", root=tmp_path)
-    assert info["task"] == "task1"
-    run_dir = tmp_path / "task1" / "run1"
+    assert info["task"] == "task2"
+    run_dir = tmp_path / "task2" / "run1"
     assert Path(info["report_path"]) == run_dir / "report.html"
     assert Path(info["meta_path"]) == run_dir / "meta.json"
-    assert info["relative_report"].endswith("task1/run1/report.html")
+    assert info["relative_report"].endswith("task2/run1/report.html")
     # latest 指向任务子目录，而不是根上的 run_id
     assert (tmp_path / "latest" / "report.html").is_file()
     meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
-    assert meta["task"] == "task1"
+    assert meta["task"] == "task2"
     assert meta["task_label"] == "最少星达到覆盖率"
     assert meta["area_name"] == "杭州市"
     assert meta["aoi_kind"] == "city"
     assert meta["sat_count"] == 1
     assert meta["kpi"] == {
         "key": "qualified_area_pct",
-        "label": "达标面积",
+        "label": "达标面积（目标 90%）",
         "value": 90.0,
         "unit": "%",
     }
@@ -211,7 +211,8 @@ def test_task4_meta_kpi_is_area_quantile_mrt() -> None:
     result["operation"] = "task_4_min_area_quantile_mrt"
     result["selection"] = {"result": {"area_target_pct": 90.0, "area_quantile_mrt_s": 255520.0}}
     meta = build_meta(result, "run-task4")
-    assert meta["task"] == "task4"
+    assert meta["task"] == "task5"
+    assert meta["task_label"] == "给定星数最小化面积分位 MRT"
     assert meta["kpi"]["label"] == "90% 面积分位 MRT"
     assert meta["kpi"]["value"] == 71.0
     assert meta["kpi"]["unit"] == "h"
@@ -224,21 +225,21 @@ def test_report_history_lists_runs_by_task(tmp_path: Path) -> None:
     write_report(task3, "b1", root=tmp_path)
     payload = list_reports(tmp_path)
     assert payload["total"] == 2
-    assert payload["by_task"] == {"task1": 1, "task3": 1}
+    assert payload["by_task"] == {"task2": 1, "task4": 1}
     assert {run["run_id"] for run in payload["runs"]} == {"a1", "b1"}
     assert payload["runs"][0]["relative_report"].endswith("report.html")
     assert all(run["has_report"] for run in payload["runs"])
-    only = list_reports(tmp_path, operation="task3")
+    only = list_reports(tmp_path, operation="task4")
     assert [run["run_id"] for run in only["runs"]] == ["b1"]
     assert only["total"] == 1
     # by_task 统计的是全部任务，方便前端渲染组头
-    assert only["by_task"] == {"task1": 1, "task3": 1}
+    assert only["by_task"] == {"task2": 1, "task4": 1}
 
 
 def test_report_history_sorts_newest_first(tmp_path: Path) -> None:
     for run_id, created in (("old", "2026-11-01T10:00:00+00:00"), ("new", "2026-11-09T10:00:00+00:00")):
         write_report(fake_result(), run_id, root=tmp_path)
-        meta_path = tmp_path / "task1" / run_id / "meta.json"
+        meta_path = tmp_path / "task2" / run_id / "meta.json"
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         meta["created_at"] = created
         meta_path.write_text(json.dumps(meta), encoding="utf-8")
