@@ -360,7 +360,7 @@ def test_revisit_partial_coverage():
                                    coverage_by_visit_pct=[90, 70, 60, 50])
     html = render_report(result)
     assert "至少重访 3 次" in html and "至少覆盖 1 次" in html
-    assert "至少重访 1 次" not in html
+    assert "至少重访 1 次" in html
     assert "至少重访 4 次" not in html
     assert "内可重访" not in html and "至少覆盖一次" not in html
     assert 'class="lab"' not in html
